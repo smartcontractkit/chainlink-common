@@ -14,6 +14,8 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/beholder"
 	"github.com/smartcontractkit/chainlink-common/pkg/config"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	"github.com/smartcontractkit/chainlink-common/pkg/loop/pyroscope"
+	"github.com/smartcontractkit/chainlink-common/pkg/loop/telemetry"
 )
 
 // The telemetry and pyroscope env var names, repeated rather than imported so that renaming one in
@@ -53,6 +55,9 @@ const (
 	envChipIngressSendTimeout             = "CL_CHIP_INGRESS_SEND_TIMEOUT"
 	envChipIngressDrainTimeout            = "CL_CHIP_INGRESS_DRAIN_TIMEOUT"
 	envChipIngressMaxGRPCRequestSize      = "CL_CHIP_INGRESS_MAX_GRPC_REQUEST_SIZE"
+	envDurableEmitterBackpressureEnabled  = "CL_CHIP_INGRESS_DURABLE_EMITTER_BACKPRESSURE_ENABLED"
+	envDurableEmitterMaxQueueDepth        = "CL_CHIP_INGRESS_DURABLE_EMITTER_MAX_QUEUE_DEPTH"
+	envDurableEmitterBacklogPollInterval  = "CL_CHIP_INGRESS_DURABLE_EMITTER_BACKLOG_POLL_INTERVAL"
 
 	envPyroscopeAuthToken                 = "CL_PYROSCOPE_AUTH_TOKEN"
 	envPyroscopeServerAddress             = "CL_PYROSCOPE_SERVER_ADDRESS"
@@ -155,6 +160,10 @@ func TestEnvConfig_parse(t *testing.T) {
 				envChipIngressDrainTimeout:       "10s",
 				envChipIngressMaxGRPCRequestSize: "10485760",
 
+				envDurableEmitterBackpressureEnabled: "true",
+				envDurableEmitterMaxQueueDepth:       "250000",
+				envDurableEmitterBacklogPollInterval: "2s",
+
 				envCRESettings:        `{"global":{}}`,
 				envCRESettingsDefault: `{"foo":"bar"}`,
 			},
@@ -216,44 +225,50 @@ func TestEnvConfig_parse(t *testing.T) {
 var envCfgFull = EnvConfig{
 	AppID: "app-id",
 
-	TracingEnabled:         true,
-	TracingAttributes:      map[string]string{"XYZ": "value"},
-	TracingCollectorTarget: "some:target",
-	TracingSamplingRatio:   1.0,
-	TracingTLSCertPath:     "internal/test/fixtures/client.pem",
+	TelemetryConfig: telemetry.TelemetryConfig{
+		TracingEnabled:         true,
+		TracingAttributes:      map[string]string{"XYZ": "value"},
+		TracingCollectorTarget: "some:target",
+		TracingSamplingRatio:   1.0,
+		TracingTLSCertPath:     "internal/test/fixtures/client.pem",
 
-	TelemetryEnabled:                   true,
-	TelemetryEndpoint:                  "example.com/beholder",
-	TelemetryInsecureConnection:        true,
-	TelemetryCACertFile:                "foo/bar",
-	TelemetryAttributes:                OtelAttributes{"foo": "bar", "baz": "42"},
-	TelemetryTraceSampleRatio:          0.42,
-	TelemetryAuthHeaders:               map[string]string{"header-key": "header-value"},
-	TelemetryAuthPubKeyHex:             "pub-key-hex",
-	TelemetryEmitterBatchProcessor:     true,
-	TelemetryEmitterExportTimeout:      1 * time.Second,
-	TelemetryEmitterExportInterval:     2 * time.Second,
-	TelemetryEmitterExportMaxBatchSize: 100,
-	TelemetryEmitterMaxQueueSize:       1000,
-	TelemetryLogStreamingEnabled:       false,
-	TelemetryMetricExportBatchSize:     200,
-	TelemetryMetricCardinalityLimit:    new(beholder.DefaultMetricCardinalityLimit),
-	TelemetryMetricViewsDenyAttributes: []string{"event_id"},
-	TelemetryPrometheusBridgeEnabled:   true,
-	TelemetryPrometheusBridgePrefixes:  []string{"foo", "bar"},
+		TelemetryEnabled:                   true,
+		TelemetryEndpoint:                  "example.com/beholder",
+		TelemetryInsecureConnection:        true,
+		TelemetryCACertFile:                "foo/bar",
+		TelemetryAttributes:                OtelAttributes{"foo": "bar", "baz": "42"},
+		TelemetryTraceSampleRatio:          0.42,
+		TelemetryAuthHeaders:               map[string]string{"header-key": "header-value"},
+		TelemetryAuthPubKeyHex:             "pub-key-hex",
+		TelemetryEmitterBatchProcessor:     true,
+		TelemetryEmitterExportTimeout:      1 * time.Second,
+		TelemetryEmitterExportInterval:     2 * time.Second,
+		TelemetryEmitterExportMaxBatchSize: 100,
+		TelemetryEmitterMaxQueueSize:       1000,
+		TelemetryLogStreamingEnabled:       false,
+		TelemetryMetricExportBatchSize:     200,
+		TelemetryMetricCardinalityLimit:    new(beholder.DefaultMetricCardinalityLimit),
+		TelemetryMetricViewsDenyAttributes: []string{"event_id"},
+		TelemetryPrometheusBridgeEnabled:   true,
+		TelemetryPrometheusBridgePrefixes:  []string{"foo", "bar"},
 
-	ChipIngressEndpoint:              "chip-ingress.example.com:50051",
-	ChipIngressInsecureConnection:    true,
-	ChipIngressBatchEmitterEnabled:   false,
-	ChipIngressDurableEmitterEnabled: false,
+		ChipIngressEndpoint:              "chip-ingress.example.com:50051",
+		ChipIngressInsecureConnection:    true,
+		ChipIngressBatchEmitterEnabled:   false,
+		ChipIngressDurableEmitterEnabled: false,
 
-	ChipIngressBufferSize:         1000,
-	ChipIngressMaxBatchSize:       500,
-	ChipIngressMaxConcurrentSends: 10,
-	ChipIngressSendInterval:       100 * time.Millisecond,
-	ChipIngressSendTimeout:        3 * time.Second,
-	ChipIngressDrainTimeout:       10 * time.Second,
-	ChipIngressMaxGRPCRequestSize: 10485760,
+		ChipIngressBufferSize:         1000,
+		ChipIngressMaxBatchSize:       500,
+		ChipIngressMaxConcurrentSends: 10,
+		ChipIngressSendInterval:       100 * time.Millisecond,
+		ChipIngressSendTimeout:        3 * time.Second,
+		ChipIngressDrainTimeout:       10 * time.Second,
+		ChipIngressMaxGRPCRequestSize: 10485760,
+
+		DurableEmitterBackpressureEnabled: true,
+		DurableEmitterMaxQueueDepth:       250000,
+		DurableEmitterBacklogPollInterval: 2 * time.Second,
+	},
 
 	DatabaseURL:                          config.MustSecretURL("postgres://user:password@localhost:5432/db"),
 	DatabaseIdleInTxSessionTimeout:       42 * time.Second,
@@ -283,12 +298,14 @@ var envCfgFull = EnvConfig{
 
 	PrometheusPort: 8080,
 
-	PyroscopeAuthToken:                 "token",
-	PyroscopeServerAddress:             "http://pyroscope:4040",
-	PyroscopeEnvironment:               "pyroscope-env",
-	PyroscopeLinkTracesToProfiles:      true,
-	PyroscopePPROFBlockProfileRate:     42,
-	PyroscopePPROFMutexProfileFraction: 99,
+	PyroscopeConfig: pyroscope.PyroscopeConfig{
+		PyroscopeAuthToken:                 "token",
+		PyroscopeServerAddress:             "http://pyroscope:4040",
+		PyroscopeEnvironment:               "pyroscope-env",
+		PyroscopeLinkTracesToProfiles:      true,
+		PyroscopePPROFBlockProfileRate:     42,
+		PyroscopePPROFMutexProfileFraction: 99,
+	},
 
 	MeterRecordsEnabled:   true,
 	MeterSnapshotsEnabled: false,
@@ -381,6 +398,9 @@ func TestEnvConfig_AsCmdEnv(t *testing.T) {
 	assert.Equal(t, "3s", got[envChipIngressSendTimeout])
 	assert.Equal(t, "10s", got[envChipIngressDrainTimeout])
 	assert.Equal(t, "10485760", got[envChipIngressMaxGRPCRequestSize])
+	assert.Equal(t, "true", got[envDurableEmitterBackpressureEnabled])
+	assert.Equal(t, "250000", got[envDurableEmitterMaxQueueDepth])
+	assert.Equal(t, "2s", got[envDurableEmitterBacklogPollInterval])
 
 	assert.JSONEq(t, `{"global":{}}`, got[envCRESettings])
 	assert.JSONEq(t, `{"foo":"bar"}`, got[envCRESettingsDefault])

@@ -16,6 +16,15 @@ import (
 
 var (
 	ErrCapabilityAlreadyExists = errors.New("capability already exists")
+
+	// ErrCapabilityNotFound is returned by Get when no registered capability
+	// matches the requested id. It lets callers distinguish a bad workflow
+	// reference from a registry or transport failure.
+	ErrCapabilityNotFound = errors.New("no compatible capability found")
+
+	// ErrInvalidCapabilityID is returned by Get when the id is not a
+	// name@version pair or the version does not parse.
+	ErrInvalidCapabilityID = errors.New("invalid capability id")
 )
 
 type baseRegistry struct {
@@ -46,13 +55,13 @@ func (r *baseRegistry) Get(_ context.Context, id string) (capabilities.BaseCapab
 	// Find compatible version (>= requested version with same major)
 	parts := strings.Split(id, "@")
 	if len(parts) != 2 {
-		return nil, fmt.Errorf("invalid capability id format: %s", id)
+		return nil, fmt.Errorf("%w format: %s", ErrInvalidCapabilityID, id)
 	}
 	name, verStr := parts[0], parts[1]
 
 	reqVer, err := semver.NewVersion(verStr)
 	if err != nil {
-		return nil, fmt.Errorf("invalid version in capability id %q: %w", id, err)
+		return nil, fmt.Errorf("%w: invalid version in %q: %w", ErrInvalidCapabilityID, verStr, err)
 	}
 	reqIsPrerelease := reqVer.Prerelease() != ""
 
@@ -90,7 +99,7 @@ func (r *baseRegistry) Get(_ context.Context, id string) (capabilities.BaseCapab
 		r.lggr.Debugw("found compatible capability", "id", name+"@"+bestVer.String())
 		return bestCap, nil
 	}
-	return nil, fmt.Errorf("no compatible capability found for id %s", id)
+	return nil, fmt.Errorf("%w for id %s", ErrCapabilityNotFound, id)
 }
 
 // GetTrigger gets a capability from the registry and tries to coerce it to the TriggerCapability interface.

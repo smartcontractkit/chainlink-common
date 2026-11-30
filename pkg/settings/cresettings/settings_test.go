@@ -123,7 +123,8 @@ func TestSchema_Unmarshal(t *testing.T) {
 		"FeatureHTTPTriggerNewExecutionIDsActivePeriod": "[2025-06-20 00:00:00 +0000 UTC,2025-07-20 00:00:00 +0000 UTC]",
 		"FeatureChainCapabilityHashBasedOCRActivePeriod": "[2025-07-15 00:00:00 +0000 UTC,2025-08-15 00:00:00 +0000 UTC]",
 		"FeatureEVMWriteReportL1FeeActivePeriod": "[2025-09-15 00:00:00 +0000 UTC,2025-10-15 00:00:00 +0000 UTC]",
-		"FeatureAptosWriteReportBlockTimestampActivePeriod": "[2025-11-15 00:00:00 +0000 UTC,2025-12-15 00:00:00 +0000 UTC]"
+		"FeatureAptosWriteReportBlockTimestampActivePeriod": "[2025-11-15 00:00:00 +0000 UTC,2025-12-15 00:00:00 +0000 UTC]",
+		"FeatureEVMWriteReportBlockTimestampActivePeriod": "[2026-01-15 00:00:00 +0000 UTC,2026-02-15 00:00:00 +0000 UTC]"
 	}
 }`), &cfg))
 
@@ -176,6 +177,10 @@ func TestSchema_Unmarshal(t *testing.T) {
 		Lower: config.Timestamp(time.Date(2025, 11, 15, 0, 0, 0, 0, time.UTC).Unix()),
 		Upper: config.Timestamp(time.Date(2025, 12, 15, 0, 0, 0, 0, time.UTC).Unix()),
 	}, cfg.PerWorkflow.FeatureAptosWriteReportBlockTimestampActivePeriod.DefaultValue)
+	assert.Equal(t, settings.Range[config.Timestamp]{
+		Lower: config.Timestamp(time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC).Unix()),
+		Upper: config.Timestamp(time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC).Unix()),
+	}, cfg.PerWorkflow.FeatureEVMWriteReportBlockTimestampActivePeriod.DefaultValue)
 }
 
 func TestDONTimeRequestTimeoutKeyInit(t *testing.T) {
@@ -325,6 +330,23 @@ func TestFeatureShadowTriggerModeActivePeriodKeyInit(t *testing.T) {
 		Lower: config.Timestamp(time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).Unix()),
 		Upper: config.Timestamp(time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC).Unix()),
 	}, s.DefaultValue)
+}
+
+// TestFeatureTriggerConsensusEnabledActivePeriodKeyInit asserts the consensus window is per workflow and off by default.
+func TestFeatureTriggerConsensusEnabledActivePeriodKeyInit(t *testing.T) {
+	s := Default.PerWorkflow.FeatureTriggerConsensusEnabledActivePeriod
+
+	assert.Equal(t, "PerWorkflow.FeatureTriggerConsensusEnabledActivePeriod", s.GetKey())
+	assert.Equal(t, settings.ScopeWorkflow, s.Scope)
+	assert.NotNil(t, s.Parse)
+	assert.Equal(t, settings.Range[config.Timestamp]{
+		Lower: config.Timestamp(time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).Unix()),
+		Upper: config.Timestamp(time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC).Unix()),
+	}, s.DefaultValue)
+
+	got, err := s.GetOrDefault(t.Context(), DefaultGetter)
+	require.NoError(t, err)
+	assert.False(t, got.Contains(config.Timestamp(time.Now().Unix())), "consensus window must not contain now by default")
 }
 
 func TestFeatureVaultGetSecretsDirectlyActivePeriodKeyInit(t *testing.T) {

@@ -100,9 +100,11 @@ flowchart
 
     subgraph CentralTriggerQueue.Put
 %%      trigger coordinator reader → central trigger queue (pre-admission buffer)
+        PerWorkflow.FeatureTriggerConsensusEnabledActivePeriod[/PerWorkflow.FeatureTriggerConsensusEnabledActivePeriod\]:::gate
         PerWorkflow.FeatureShadowTriggerModeActivePeriod[/PerWorkflow.FeatureShadowTriggerModeActivePeriod\]:::gate
         CentralTriggerEventQueueLimit{{CentralTriggerEventQueueLimit}}:::bound
 
+        PerWorkflow.FeatureTriggerConsensusEnabledActivePeriod-->CentralTriggerEventQueueLimit
         PerWorkflow.FeatureShadowTriggerModeActivePeriod-->CentralTriggerEventQueueLimit
     end
 
@@ -113,6 +115,7 @@ flowchart
 
     subgraph standardcapabilities.Delegate.NewServices
         CRONV2ActivePeriod[/CRONV2ActivePeriod\]:::gate
+        ConsensusV2ActivePeriod[/ConsensusV2ActivePeriod\]:::gate
     end
 
     subgraph Store.FetchWorkflowArtifacts
@@ -125,6 +128,10 @@ flowchart
     subgraph host.NewModule
         PerWorkflow.WASMCompressedBinarySizeLimit{{PerWorkflow.WASMCompressedBinarySizeLimit}}:::bound
         WASMPollOneoffSubscriptionLimit{{WASMPollOneoffSubscriptionLimit}}:::bound
+    end
+
+    subgraph syncer.ContractWorkflowSource.ListWorkflowMetadata
+        WorkflowRegistryMaxResultsPerQuery{{WorkflowRegistryMaxResultsPerQuery}}:::bound
     end
 
     subgraph syncer.tryEngineCreate
@@ -232,11 +239,13 @@ flowchart
         PerWorkflow.FeatureChainCapabilityHashBasedOCRActivePeriod[/PerWorkflow.FeatureChainCapabilityHashBasedOCRActivePeriod\]:::gate
         PerWorkflow.FeatureEVMWriteReportL1FeeActivePeriod[/PerWorkflow.FeatureEVMWriteReportL1FeeActivePeriod\]:::gate
         PerWorkflow.FeatureAptosWriteReportBlockTimestampActivePeriod[/PerWorkflow.FeatureAptosWriteReportBlockTimestampActivePeriod\]:::gate
+        PerWorkflow.FeatureEVMWriteReportBlockTimestampActivePeriod[/PerWorkflow.FeatureEVMWriteReportBlockTimestampActivePeriod\]:::gate
         PerWorkflow.FeatureRequestHashIncludeWorkflowTagActivePeriod[/PerWorkflow.FeatureRequestHashIncludeWorkflowTagActivePeriod\]:::gate
         PerWorkflow.FeatureWorkflowTagBackfillActivePeriod[/PerWorkflow.FeatureWorkflowTagBackfillActivePeriod\]:::gate
         PerWorkflow.FeatureConsensusStricterMedianQuorumActivePeriod[/PerWorkflow.FeatureConsensusStricterMedianQuorumActivePeriod\]:::gate
         PerWorkflow.FeatureConsensusIncludeAllTimestampsActivePeriod[/PerWorkflow.FeatureConsensusIncludeAllTimestampsActivePeriod\]:::gate
         PerWorkflow.FeatureVaultGetSecretsDirectlyActivePeriod[/PerWorkflow.FeatureVaultGetSecretsDirectlyActivePeriod\]:::gate
+        PerWorkflow.FeatureExecutionMetadataActivePeriod[/PerWorkflow.FeatureExecutionMetadataActivePeriod\]:::gate
 
         PerWorkflow.ExecutionTimestampsEnabled-->PerWorkflow.ExecutionTimeout-->PerWorkflow.ExecutionResponseLimit-->PerWorkflow.ExecutionResponseLimitEnforced
     end
@@ -463,7 +472,9 @@ flowchart
     CentralTriggerQueue.Drain
 
 %% TODO placating test for now since this flowchart no longer renders
-    DonTimeSequencedTimestampsActivePeriod 
+    DonTimeSequencedTimestampsActivePeriod
+    ConsensusQueueExpirationGraceInterval
+    FeatureConsensusQueueKVDrainActivePeriod
 
 %%  standard capabilities job startup is likewise its own entry point
     standardcapabilities.Delegate.NewServices

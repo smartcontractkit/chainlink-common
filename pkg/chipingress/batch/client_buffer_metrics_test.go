@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"google.golang.org/grpc"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/chipingress"
 	"github.com/smartcontractkit/chainlink-common/pkg/chipingress/mocks"
@@ -44,6 +46,15 @@ func findMetric(rm metricdata.ResourceMetrics, name string) (metricdata.Metrics,
 	return metricdata.Metrics{}, false
 }
 
+// blockingPublish holds every publish until release closes, so queued
+// messages pile up behind it and the buffer stays observably full.
+func blockingPublish(release <-chan struct{}) func(context.Context, *chipingress.CloudEventBatch, ...grpc.CallOption) (*chipingress.PublishResponse, error) {
+	return func(context.Context, *chipingress.CloudEventBatch, ...grpc.CallOption) (*chipingress.PublishResponse, error) {
+		<-release
+		return &chipingress.PublishResponse{}, nil
+	}
+}
+
 func TestBatchClient_BufferPressureGauges(t *testing.T) {
 	t.Run("read zero with no traffic", func(t *testing.T) {
 		reader, restore := useTestMeterProvider(t)
@@ -68,41 +79,49 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		assert.Zero(t, buffered.Value)
 	})
 
-	t.Run("buffered_messages tracks queued messages and returns to zero on drain", func(t *testing.T) {
+	t.Run("buffered_messages tracks a full buffer and returns to zero on drain", func(t *testing.T) {
 		reader, restore := useTestMeterProvider(t)
 		defer restore()
 
+		release := make(chan struct{})
 		mockClient := mocks.NewClient(t)
 		mockClient.EXPECT().PublishBatch(mock.Anything, mock.Anything).
-			Return(&chipingress.PublishResponse{}, nil).Times(3)
+			RunAndReturn(blockingPublish(release)).Times(3)
 		mockClient.EXPECT().Close().Return(nil).Maybe()
 
+		// Batch size 1 with a single send slot: with 3 messages queued, one is
+		// publishing, one sits in the blocked batcher, and the third stays in
+		// the buffer — a stable full state to observe.
 		client, err := NewBatchClient(mockClient,
 			WithClientName(bufferMetricsTestClientName),
 			WithMessageBuffer(10),
 			WithBatchSize(1),
+			WithMaxConcurrentSends(1),
 			WithTransactionEnabled(true),
 		)
 		require.NoError(t, err)
+		client.Start(t.Context())
+		defer client.Stop()
 
-		// Messages queued before Start sit in the buffer: pressure is visible pre-start.
 		done := make(chan error, 3)
 		cb := func(err error) { done <- err }
 		for _, id := range []string{"e1", "e2", "e3"} {
 			require.NoError(t, client.QueueMessage(bufferedBytesEvent(id, 64), cb))
 		}
+		require.Eventually(t, func() bool { return len(client.messageBuffer) == 1 },
+			time.Second, 5*time.Millisecond, "settles with one message still buffered")
 
 		rm := collectResourceMetrics(t, reader)
 		msgs := mustInt64GaugePointWithAttr(t,
 			mustInt64Gauge(t, rm, "chip_ingress.batch.buffered_messages"),
 			"client_name", bufferMetricsTestClientName)
-		assert.EqualValues(t, 3, msgs.Value)
+		assert.EqualValues(t, 1, msgs.Value, "gauge matches the buffer depth")
 		buffered := mustInt64GaugePointWithAttr(t,
 			mustInt64Gauge(t, rm, "chip_ingress.batch.buffered_bytes"),
 			"client_name", bufferMetricsTestClientName)
-		assert.Zero(t, buffered.Value, "no byte budget set: buffered_bytes stays 0")
+		assert.Zero(t, buffered.Value, "no byte budget set: buffered_bytes is untracked (0)")
 
-		client.Start(t.Context())
+		close(release)
 		for range 3 {
 			require.NoError(t, <-done)
 		}
@@ -112,50 +131,138 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 			mustInt64Gauge(t, rm, "chip_ingress.batch.buffered_messages"),
 			"client_name", bufferMetricsTestClientName)
 		assert.Zero(t, msgs.Value, "gauge returns to zero as the buffer drains")
-		client.Stop()
 	})
 
 	t.Run("buffered_bytes tracks reserved bytes and returns to zero on drain", func(t *testing.T) {
 		reader, restore := useTestMeterProvider(t)
 		defer restore()
 
+		release := make(chan struct{})
 		mockClient := mocks.NewClient(t)
 		mockClient.EXPECT().PublishBatch(mock.Anything, mock.Anything).
-			Return(&chipingress.PublishResponse{}, nil).Once()
+			RunAndReturn(blockingPublish(release)).Times(2)
 		mockClient.EXPECT().Close().Return(nil).Maybe()
 
 		client, err := NewBatchClient(mockClient,
 			WithClientName(bufferMetricsTestClientName),
 			WithMessageBuffer(10),
-			WithBatchSize(2),
-			WithBatchInterval(time.Hour), // flush only at batch size: exactly one publish
+			WithBatchSize(1),
+			WithMaxConcurrentSends(1),
 			WithMaxBufferedBytes(1<<20),
 			WithTransactionEnabled(true),
 		)
 		require.NoError(t, err)
+		client.Start(t.Context())
+		defer client.Stop()
 
 		done := make(chan error, 2)
 		cb := func(err error) { done <- err }
 		require.NoError(t, client.QueueMessage(bufferedBytesEvent("e1", 256), cb))
 		require.NoError(t, client.QueueMessage(bufferedBytesEvent("e2", 256), cb))
+		// Both messages are out of the channel (one publishing, one in the
+		// blocked batcher) but still reserve their bytes: reserved covers
+		// in-flight messages, not just buffered ones.
+		require.Eventually(t, func() bool { return len(client.messageBuffer) == 0 },
+			time.Second, 5*time.Millisecond)
 
 		rm := collectResourceMetrics(t, reader)
 		buffered := mustInt64GaugePointWithAttr(t,
 			mustInt64Gauge(t, rm, "chip_ingress.batch.buffered_bytes"),
 			"client_name", bufferMetricsTestClientName)
-		assert.Positive(t, buffered.Value)
+		assert.Positive(t, buffered.Value, "reserved bytes cover in-flight messages")
 		assert.Equal(t, client.BufferedBytes(), buffered.Value, "gauge matches BufferedBytes()")
 
-		client.Start(t.Context())
+		close(release)
 		for range 2 {
 			require.NoError(t, <-done)
 		}
+		// Bytes are released after the callbacks return, so wait for the
+		// budget to actually reach zero before collecting.
+		require.Eventually(t, func() bool { return client.BufferedBytes() == 0 },
+			time.Second, 5*time.Millisecond)
 
 		rm = collectResourceMetrics(t, reader)
 		buffered = mustInt64GaugePointWithAttr(t,
 			mustInt64Gauge(t, rm, "chip_ingress.batch.buffered_bytes"),
 			"client_name", bufferMetricsTestClientName)
 		assert.Zero(t, buffered.Value, "gauge returns to zero as the buffer drains")
+	})
+
+	t.Run("an idle same-name client cannot hide a full buffer", func(t *testing.T) {
+		reader, restore := useTestMeterProvider(t)
+		defer restore()
+
+		idleMock := mocks.NewClient(t)
+		idleMock.EXPECT().Close().Return(nil).Maybe()
+		idle, err := NewBatchClient(idleMock, WithClientName(bufferMetricsTestClientName))
+		require.NoError(t, err)
+		idle.Start(t.Context())
+		defer idle.Stop()
+
+		release := make(chan struct{})
+		mockClient := mocks.NewClient(t)
+		mockClient.EXPECT().PublishBatch(mock.Anything, mock.Anything).
+			RunAndReturn(blockingPublish(release)).Times(4)
+		mockClient.EXPECT().Close().Return(nil).Maybe()
+		blocked, err := NewBatchClient(mockClient,
+			WithClientName(bufferMetricsTestClientName), // same name on purpose
+			WithMessageBuffer(10),
+			WithBatchSize(1),
+			WithMaxConcurrentSends(1),
+			WithMaxBufferedBytes(1<<20),
+			WithTransactionEnabled(true),
+		)
+		require.NoError(t, err)
+		blocked.Start(t.Context())
+		defer blocked.Stop()
+
+		done := make(chan error, 4)
+		cb := func(err error) { done <- err }
+		for _, id := range []string{"e1", "e2", "e3", "e4"} {
+			require.NoError(t, blocked.QueueMessage(bufferedBytesEvent(id, 64), cb))
+		}
+		require.Eventually(t, func() bool { return len(blocked.messageBuffer) == 2 },
+			time.Second, 5*time.Millisecond)
+
+		rm := collectResourceMetrics(t, reader)
+		msgs := mustInt64GaugePointWithAttr(t,
+			mustInt64Gauge(t, rm, "chip_ingress.batch.buffered_messages"),
+			"client_name", bufferMetricsTestClientName)
+		assert.EqualValues(t, 2, msgs.Value, "the idle client's 0 must not overwrite the full client's 2")
+		buffered := mustInt64GaugePointWithAttr(t,
+			mustInt64Gauge(t, rm, "chip_ingress.batch.buffered_bytes"),
+			"client_name", bufferMetricsTestClientName)
+		assert.Equal(t, blocked.BufferedBytes(), buffered.Value)
+
+		close(release)
+		for range 4 {
+			require.NoError(t, <-done)
+		}
+	})
+
+	t.Run("a never-started client is not observed", func(t *testing.T) {
+		reader, restore := useTestMeterProvider(t)
+		defer restore()
+
+		mockClient := mocks.NewClient(t)
+		mockClient.EXPECT().Close().Return(nil).Maybe()
+
+		client, err := NewBatchClient(mockClient,
+			WithClientName("buffer_metrics_unstarted"),
+			WithMessageBuffer(10),
+		)
+		require.NoError(t, err)
+		for _, id := range []string{"e1", "e2", "e3"} {
+			require.NoError(t, client.QueueMessage(bufferedBytesEvent(id, 64), nil))
+		}
+
+		// Registration happens on Start: a queued-but-never-started client is
+		// neither observed nor retained by the meter.
+		rm := collectResourceMetrics(t, reader)
+		_, found := findMetric(rm, "chip_ingress.batch.buffered_messages")
+		assert.False(t, found)
+		_, found = findMetric(rm, "chip_ingress.batch.buffered_bytes")
+		assert.False(t, found)
 		client.Stop()
 	})
 
@@ -163,8 +270,8 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		reader, restore := useTestMeterProvider(t)
 		defer restore()
 
-		// Both the set and unset (0) budget cases: the attribute is always emitted
-		// so each client's series keeps a stable label set.
+		// Both the set and unset (0) budget cases: the attribute is always
+		// emitted so each client's series keeps a stable label set.
 		for _, tc := range []struct {
 			budget int64
 			name   string
@@ -187,7 +294,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		}
 	})
 
-	t.Run("gauges are unregistered on Stop", func(t *testing.T) {
+	t.Run("gauges are not observed after Stop", func(t *testing.T) {
 		reader, restore := useTestMeterProvider(t)
 		defer restore()
 
@@ -196,6 +303,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 
 		client, err := NewBatchClient(mockClient, WithClientName(bufferMetricsTestClientName))
 		require.NoError(t, err)
+		client.Start(t.Context())
 		client.Stop()
 
 		rm := collectResourceMetrics(t, reader)

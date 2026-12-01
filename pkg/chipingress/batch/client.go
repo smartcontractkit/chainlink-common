@@ -136,7 +136,6 @@ type batchClientMetrics struct {
 	configInfo           otelmetric.Int64Gauge
 	batchSplitsTotal     otelmetric.Int64Counter
 	resultsMismatchTotal otelmetric.Int64Counter
-	unregister           otelmetric.Registration
 	batchSizeAttr        otelmetric.MeasurementOption
 	maxGRPCReqSizeAttr   otelmetric.MeasurementOption
 	successStatusAttr    otelmetric.MeasurementOption
@@ -172,7 +171,7 @@ func NewBatchClient(client chipingress.Client, opts ...Opt) (*Client, error) {
 	}
 
 	var err error
-	c.metrics, err = newBatchClientMetrics(c)
+	c.metrics, err = newBatchClientMetrics(c.clientName, c.noAck)
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +186,7 @@ func NewBatchClient(client chipingress.Client, opts ...Opt) (*Client, error) {
 func (b *Client) Start(ctx context.Context) {
 	b.metrics.recordConfig(ctx, b)
 	b.started = true
+	bufferPressureGauges.start(b)
 
 	// Detach from the caller's cancellation but keep its values (trace IDs, etc.).
 	// This avoids retaining a startup context whose cancellation we don't control.
@@ -258,12 +258,9 @@ func (b *Client) Stop() {
 		// Release per-stream seqnum state to avoid unbounded growth from high-cardinality source/type values.
 		b.clearCounters()
 
-		// Drop the buffer-pressure gauge callback so the meter stops holding the client.
-		if b.metrics.unregister != nil {
-			if err := b.metrics.unregister.Unregister(); err != nil {
-				b.log.Warnw("failed to unregister buffer pressure gauges", "error", err)
-			}
-		}
+		// Stop observing this client's buffer pressure. See bufferPressure
+		// for why the callback itself is never unregistered.
+		bufferPressureGauges.stop(b)
 
 		if err := b.client.Close(); err != nil {
 			b.log.Warnw("failed to close chip ingress client", "error", err)
@@ -727,9 +724,8 @@ func batchMetricAttributeSet(clientName string, kvs ...attribute.KeyValue) attri
 	return attribute.NewSet(kvs...)
 }
 
-func newBatchClientMetrics(c *Client) (batchClientMetrics, error) {
+func newBatchClientMetrics(clientName string, noAck bool) (batchClientMetrics, error) {
 	meter := otel.Meter("chipingress/batch_client")
-	clientName, noAck := c.clientName, c.noAck
 	sendRequestsTotal, err := meter.Int64Counter(
 		"chip_ingress.batch.send_requests_total",
 		otelmetric.WithDescription("Total batch publish requests sent by batch client"),
@@ -793,43 +789,12 @@ func newBatchClientMetrics(c *Client) (batchClientMetrics, error) {
 	if err != nil {
 		return batchClientMetrics{}, err
 	}
-	bufferedMessages, err := meter.Int64ObservableGauge(
-		"chip_ingress.batch.buffered_messages",
-		otelmetric.WithDescription("Messages currently waiting in the batch client buffer"),
-		otelmetric.WithUnit("{message}"),
-	)
-	if err != nil {
-		return batchClientMetrics{}, err
-	}
-	bufferedBytes, err := meter.Int64ObservableGauge(
-		"chip_ingress.batch.buffered_bytes",
-		otelmetric.WithDescription("Bytes reserved by accepted messages not yet sent; always 0 unless a byte budget is set"),
-		otelmetric.WithUnit("By"),
-	)
-	if err != nil {
-		return batchClientMetrics{}, err
-	}
 
 	var clientNameAttr otelmetric.MeasurementOption
 	if clientName != "" {
 		clientNameAttr = otelmetric.WithAttributeSet(attribute.NewSet(
 			attribute.String("client_name", clientName),
 		))
-	}
-
-	// Buffer-pressure gauges are pulled on every scrape and close over the
-	// client, so Stop must unregister the callback to release it.
-	var observeOpts []otelmetric.ObserveOption
-	if clientNameAttr != nil {
-		observeOpts = []otelmetric.ObserveOption{clientNameAttr}
-	}
-	unregister, err := meter.RegisterCallback(func(_ context.Context, o otelmetric.Observer) error {
-		o.ObserveInt64(bufferedMessages, int64(len(c.messageBuffer)), observeOpts...)
-		o.ObserveInt64(bufferedBytes, c.bufferedBytes.Load(), observeOpts...)
-		return nil
-	}, bufferedMessages, bufferedBytes)
-	if err != nil {
-		return batchClientMetrics{}, err
 	}
 
 	return batchClientMetrics{
@@ -840,7 +805,6 @@ func newBatchClientMetrics(c *Client) (batchClientMetrics, error) {
 		configInfo:           configInfo,
 		batchSplitsTotal:     batchSplitsTotal,
 		resultsMismatchTotal: resultsMismatchTotal,
-		unregister:           unregister,
 		clientNameAttr:       clientNameAttr,
 		successStatusAttr: otelmetric.WithAttributeSet(batchMetricAttributeSet(clientName,
 			noAckAttrs(noAck, attribute.String("status", "success"))...,

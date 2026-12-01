@@ -375,3 +375,30 @@ func TestAtomicTrigger_RegistrationsReplayed(t *testing.T) {
 	resp1 := <-outCh
 	assert.Equal(t, "event1", resp1.Event.ID)
 }
+
+func TestRegistry_NotFoundErrorsAreIdentifiable(t *testing.T) {
+	r := registry.NewBaseRegistry(logger.Test(t))
+	ctx := t.Context()
+
+	t.Run("missing capability", func(t *testing.T) {
+		_, err := r.Get(ctx, "capability-1@1.0.0")
+		require.Error(t, err)
+		require.ErrorIs(t, err, registry.ErrCapabilityNotFound)
+		require.NotErrorIs(t, err, registry.ErrInvalidCapabilityID)
+		assert.Contains(t, err.Error(), "no compatible capability found for id capability-1@1.0.0")
+	})
+
+	t.Run("malformed id", func(t *testing.T) {
+		_, err := r.Get(ctx, "capability-1")
+		require.Error(t, err)
+		require.ErrorIs(t, err, registry.ErrInvalidCapabilityID)
+		require.NotErrorIs(t, err, registry.ErrCapabilityNotFound)
+	})
+
+	t.Run("invalid version", func(t *testing.T) {
+		_, err := r.Get(ctx, "capability-1@not-a-version")
+		require.Error(t, err)
+		require.ErrorIs(t, err, registry.ErrInvalidCapabilityID)
+		require.NotErrorIs(t, err, registry.ErrCapabilityNotFound)
+	})
+}

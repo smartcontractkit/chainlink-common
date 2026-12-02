@@ -219,7 +219,12 @@ func (ft fileTyper) structType(t reflect.Type) (reflect.Type, error) {
 	var fields []reflect.StructField
 	changed, embeds := false, false
 	for f := range t.Fields() {
-		if _, read := ft.lang.Key(f); !read || (!f.IsExported() && !f.Anonymous) {
+		_, read, err := ft.lang.Key(f)
+		if err != nil {
+			return nil, err
+		}
+
+		if !read || (!f.IsExported() && !f.Anonymous) {
 			continue
 		}
 

@@ -1,4 +1,4 @@
-package cli
+package decode
 
 import (
 	"testing"
@@ -14,7 +14,7 @@ func TestKebab(t *testing.T) {
 			"PeerURLs":            "peer-urls",
 			"APIs":                "apis",
 		} {
-			assert.Equal(t, want, kebab(in), in)
+			assert.Equal(t, want, Kebab(in), in)
 		}
 	})
 	t.Run("digits stay with the word before them", func(t *testing.T) {
@@ -24,7 +24,7 @@ func TestKebab(t *testing.T) {
 			"Http2Server":     "http2-server",
 			"MaxRetries3":     "max-retries3",
 		} {
-			assert.Equal(t, want, kebab(in), in)
+			assert.Equal(t, want, Kebab(in), in)
 		}
 	})
 
@@ -35,7 +35,7 @@ func TestKebab(t *testing.T) {
 			"ASet":       "a-set",
 			"max_size":   "max-size",
 		} {
-			assert.Equal(t, want, kebab(in), in)
+			assert.Equal(t, want, Kebab(in), in)
 		}
 	})
 }

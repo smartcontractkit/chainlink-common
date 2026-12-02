@@ -228,12 +228,54 @@ func TestConfigFileReadsAValueAsItsFieldDoes(t *testing.T) {
 func TestDefaultConfigPath(t *testing.T) {
 	t.Run("config.<extension> in the working directory when unset", func(t *testing.T) {
 		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "config."+testOptions.Markup.Extension()), []byte("Value = 'v'\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config."+testOptions.Markup.Extensions()[0]), []byte("Value = 'v'\n"), 0o600))
 		t.Chdir(dir)
 
 		var c BasicConfig
 		require.NoError(t, run(t, &c, testOptions))
 		assert.Equal(t, "v", c.Value)
+	})
+
+	t.Run("config.<extension> for each extension of a multi markup", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("Value: v\n"), 0o600))
+		t.Chdir(dir)
+
+		opts := testOptions
+		var err error
+		opts.Markup, err = markup.NewMulti(tomlmarkup.New(), yamlmarkup.New())
+		require.NoError(t, err)
+
+		var c BasicConfig
+		require.NoError(t, run(t, &c, opts))
+		assert.Equal(t, "v", c.Value)
+	})
+
+	t.Run("every existing default file is layered, first language highest", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("Value = 'toml'\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("Value: yaml\n"), 0o600))
+		t.Chdir(dir)
+
+		for _, tc := range []struct {
+			name    string
+			langs   []markup.Markup
+			highest string
+		}{
+			{"toml first", []markup.Markup{tomlmarkup.New(), yamlmarkup.New()}, "toml"},
+			{"yaml first", []markup.Markup{yamlmarkup.New(), tomlmarkup.New()}, "yaml"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				opts := testOptions
+				var err error
+				opts.Markup, err = markup.NewMulti(tc.langs...)
+				require.NoError(t, err)
+
+				var c BasicConfig
+				require.NoError(t, run(t, &c, opts))
+				assert.Equal(t, tc.highest, c.Value)
+			})
+		}
 	})
 
 	opts := testOptions

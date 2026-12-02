@@ -98,10 +98,8 @@ func (e *typedEntry[T]) addUndocumented(key string) {
 	e.undocumentedKeys = append(e.undocumentedKeys, key)
 }
 
-var envVarReplacer = strings.NewReplacer(".", "_", "-", "_")
-
 func (e *typedEntry[T]) envVars(k leafKey) []string {
-	name := strings.ToUpper(envVarReplacer.Replace(k.key))
+	name := decode.EnvName(k.key)
 	if len(e.b.opts.Prefixes) == 0 {
 		return []string{name}
 	}

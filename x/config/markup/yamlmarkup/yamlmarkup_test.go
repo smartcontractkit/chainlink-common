@@ -51,16 +51,18 @@ func TestKey(t *testing.T) {
 		{reflect.StructField{Name: "V", Type: str, Tag: `json:"a\"b"`}, "V", true},
 	} {
 		key, ok, err := New().Key(tc.field)
-		assert.NoError(t, err, tc.field)
+		require.NoError(t, err, tc.field)
 		assert.Equal(t, tc.key, key, tc.field)
 		assert.Equal(t, tc.ok, ok, tc.field)
 	}
 }
 
 func TestRenameTag(t *testing.T) {
-	assert.Equal(t, reflect.StructTag(`json:"k"`), New().RenameTag("k", `json:"x,omitempty"`))
-	assert.Equal(t, reflect.StructTag(`json:"k,string"`), New().RenameTag("k", `json:"x,omitempty,string"`))
-	assert.Equal(t, reflect.StructTag(`json:"-,"`), New().RenameTag("-", ""))
+	assert.Equal(t, reflect.StructTag(`json:"x"`), New().RenameTag(reflect.StructField{Name: "V", Tag: `json:"x,omitempty"`}))
+	assert.Equal(t, reflect.StructTag(`json:"x,string"`),
+		New().RenameTag(reflect.StructField{Name: "V", Tag: `json:"x,omitempty,string"`}))
+	assert.Equal(t, reflect.StructTag(`json:"V"`), New().RenameTag(reflect.StructField{Name: "V"}))
+	assert.Equal(t, reflect.StructTag(`json:"-,"`), New().RenameTag(reflect.StructField{Name: "V", Tag: `json:"-"`}))
 }
 
 func TestIsLeaf(t *testing.T) {

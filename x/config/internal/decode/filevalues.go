@@ -13,14 +13,14 @@ import (
 // from every struct a command runs with, markup.Decode from its target. See Binder.commandConfig for an example.
 type KeyNode struct {
 	leaf     reflect.Type
-	tag      reflect.StructTag
+	field    reflect.StructField
 	children map[string]*KeyNode
 	index    int
 }
 
 // A key the markup can't tell from another, such as Value and VALUE when it matches case-insensitively, would set both
 // fields, so it is rejected too.
-func (n *KeyNode) Add(path []string, leaf reflect.Type, tag reflect.StructTag, lang Markup) error {
+func (n *KeyNode) Add(path []string, leaf reflect.Type, field reflect.StructField, lang Markup) error {
 	if n.children == nil {
 		n.children = map[string]*KeyNode{}
 	}
@@ -42,7 +42,7 @@ func (n *KeyNode) Add(path []string, leaf reflect.Type, tag reflect.StructTag, l
 			child = &KeyNode{children: map[string]*KeyNode{}}
 			if isLeaf {
 				child.leaf = leaf
-				child.tag = tag
+				child.field = field
 			}
 
 			node.children[segment] = child
@@ -69,10 +69,16 @@ func (n *KeyNode) FileValuesType(lang Markup) reflect.Type {
 			t = child.FileValuesType(lang)
 		}
 
+		// A section has no field of its own, so its key stands in for one.
+		field := child.field
+		if field.Type == nil {
+			field = reflect.StructField{Name: name}
+		}
+
 		fields[i] = reflect.StructField{
 			Name: fmt.Sprintf("F%d", i),
 			Type: reflect.PointerTo(t),
-			Tag:  lang.RenameTag(name, child.tag),
+			Tag:  lang.RenameTag(field),
 		}
 	}
 

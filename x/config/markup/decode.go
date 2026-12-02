@@ -129,7 +129,7 @@ func (w *keyWalker) walk(t reflect.Type, fileKey, goPath []string, ancestors []r
 				return fmt.Errorf("%s: %w", f.Name, err)
 			}
 
-			if err = w.keys.Add(childKey, fileType, f.Tag, w.lang); err != nil {
+			if err = w.keys.Add(childKey, fileType, f, w.lang); err != nil {
 				return err
 			}
 

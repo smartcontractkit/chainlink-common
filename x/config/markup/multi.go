@@ -54,7 +54,8 @@ type multi struct {
 func (m multi) Extensions() []string { return m.exts }
 
 // Unmarshal implements [Markup.Unmarshal]. With a known extension it uses that language; otherwise it tries each in
-// order and decodes with the first that succeeds.
+// order and decodes with the first that succeeds. Each attempt starts from v as it was, so a language that fails
+// partway leaves nothing for the next.
 func (m multi) Unmarshal(ext string, data []byte, v any) error {
 	if ext != "" {
 		if lang, ok := m.byExt[ext]; ok {
@@ -62,6 +63,29 @@ func (m multi) Unmarshal(ext string, data []byte, v any) error {
 		}
 	}
 
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		// Nothing to keep intact, so let each language report what is wrong with v.
+		return m.tryAll(ext, data, v)
+	}
+
+	scratch := reflect.New(rv.Elem().Type())
+	var errs []error
+	for _, lang := range m.langs {
+		scratch.Elem().Set(rv.Elem())
+		if err := lang.Unmarshal(ext, data, scratch.Interface()); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name(lang), err))
+			continue
+		}
+
+		rv.Elem().Set(scratch.Elem())
+		return nil
+	}
+
+	return errors.Join(errs...)
+}
+
+func (m multi) tryAll(ext string, data []byte, v any) error {
 	var errs []error
 	for _, lang := range m.langs {
 		if err := lang.Unmarshal(ext, data, v); err != nil {
@@ -87,7 +111,7 @@ func (m multi) Key(f reflect.StructField) (string, bool, error) {
 		return "", false, err
 	}
 
-	firstName := name(first)
+	firstName, leaf := name(first), first.IsLeaf(f.Type)
 	for _, lang := range m.langs[1:] {
 		other, otherRead, err := lang.Key(f)
 		if err != nil {
@@ -106,16 +130,21 @@ func (m multi) Key(f reflect.StructField) (string, bool, error) {
 		if decode.Kebab(other) != decode.Kebab(key) {
 			return "", false, fmt.Errorf("%s: %s and %s name it differently as a flag", f.Name, firstName, name(lang))
 		}
+
+		if lang.IsLeaf(f.Type) != leaf {
+			return "", false, fmt.Errorf("%s: %s and %s disagree on whether the field is read whole",
+				f.Name, firstName, name(lang))
+		}
 	}
 
 	return key, read, nil
 }
 
-// RenameTag implements [Markup.RenameTag], combining every language's tag so each reads key.
-func (m multi) RenameTag(key string, tag reflect.StructTag) reflect.StructTag {
+// RenameTag implements [Markup.RenameTag], combining every language's tag so each reads the field by its own key.
+func (m multi) RenameTag(f reflect.StructField) reflect.StructTag {
 	tags := make([]string, 0, len(m.langs))
 	for _, lang := range m.langs {
-		if t := lang.RenameTag(key, tag); t != "" {
+		if t := lang.RenameTag(f); t != "" {
 			tags = append(tags, string(t))
 		}
 	}

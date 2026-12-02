@@ -51,15 +51,16 @@ func TestKey(t *testing.T) {
 		{reflect.StructField{Name: "V", Type: str, Tag: `toml:"k"`}, "k", true},
 	} {
 		key, ok, err := New().Key(tc.field)
-		assert.NoError(t, err, tc.field)
+		require.NoError(t, err, tc.field)
 		assert.Equal(t, tc.key, key, tc.field)
 		assert.Equal(t, tc.ok, ok, tc.field)
 	}
 }
 
 func TestRenameTag(t *testing.T) {
-	assert.Equal(t, reflect.StructTag(`toml:"k"`), New().RenameTag("k", `toml:"x,multiline"`))
-	assert.Equal(t, reflect.StructTag(`toml:"-,"`), New().RenameTag("-", ""))
+	assert.Equal(t, reflect.StructTag(`toml:"x"`), New().RenameTag(reflect.StructField{Name: "V", Tag: `toml:"x,multiline"`}))
+	assert.Equal(t, reflect.StructTag(`toml:"V"`), New().RenameTag(reflect.StructField{Name: "V"}))
+	assert.Equal(t, reflect.StructTag(`toml:"-,"`), New().RenameTag(reflect.StructField{Name: "V", Tag: `toml:"-"`}))
 }
 
 func TestIsLeaf(t *testing.T) {

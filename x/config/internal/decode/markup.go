@@ -24,9 +24,9 @@ type Markup interface {
 	// markup disagree on the field.
 	Key(f reflect.StructField) (key string, ok bool, err error)
 
-	// RenameTag is a new struct tag that makes the decoder read a field by key, for a type built to decode into.
-	// From tag, the tag of the field it stands in for, if any, it keeps only what changes how a value decodes.
-	RenameTag(key string, tag reflect.StructTag) reflect.StructTag
+	// RenameTag is a new struct tag for a field built to decode into, naming f by its own key. It keeps only what
+	// changes how a value decodes.
+	RenameTag(f reflect.StructField) reflect.StructTag
 
 	// MatchesKey reports whether the decoder reads a document's key as the field keyed name.
 	MatchesKey(key, name string) bool

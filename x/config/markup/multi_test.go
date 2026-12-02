@@ -1,6 +1,7 @@
 package markup_test
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -124,7 +125,10 @@ func TestMultiKey(t *testing.T) {
 			Port readsJSON
 		}
 
-		assert.False(t, multi.IsLeaf(field(config{}, "Port").Type))
+		f := field(config{}, "Port")
+		_, _, err := multi.Key(f)
+		require.EqualError(t, err, "Port: toml and yaml disagree on whether the field is read whole")
+		assert.False(t, multi.IsLeaf(f.Type))
 	})
 
 	t.Run("leaf agrees", func(t *testing.T) {
@@ -137,13 +141,55 @@ func TestMultiKey(t *testing.T) {
 }
 
 func TestMultiRenameTag(t *testing.T) {
-	assert.Equal(t, reflect.StructTag(`toml:"k" json:"k,string"`),
-		newMulti(t, tomlmarkup.New(), yamlmarkup.New()).RenameTag("k", `json:"x,string"`))
+	type config struct {
+		Value int `toml:"listen_port" json:"listen-port,string"`
+	}
+
+	f, ok := reflect.TypeOf(config{}).FieldByName("Value")
+	require.True(t, ok)
+	assert.Equal(t, reflect.StructTag(`toml:"listen_port" json:"listen-port,string"`),
+		newMulti(t, tomlmarkup.New(), yamlmarkup.New()).RenameTag(f))
+}
+
+func TestMultiDecodeIdiomaticKeys(t *testing.T) {
+	type config struct {
+		ListenPort int `toml:"listen_port" json:"listen-port"`
+	}
+
+	multi := newMulti(t, tomlmarkup.New(), yamlmarkup.New())
+
+	var c config
+	require.NoError(t, markup.Decode(multi, "yaml", []byte("listen-port: 1\n"), &c))
+	assert.Equal(t, 1, c.ListenPort)
+
+	require.NoError(t, markup.Decode(multi, "toml", []byte("listen_port = 2\n"), &c))
+	assert.Equal(t, 2, c.ListenPort)
+}
+
+func TestMultiUnmarshalIsolatesFailedAttempts(t *testing.T) {
+	got := struct{ Value string }{Value: "default"}
+	require.NoError(t, newMulti(t, partialMarkup{}, goodMarkup{}).Unmarshal("", nil, &got))
+	assert.Equal(t, "default", got.Value)
 }
 
 type readsJSON struct{}
 
 func (readsJSON) UnmarshalJSON([]byte) error { return nil }
+
+type partialMarkup struct{ markup.Markup }
+
+func (partialMarkup) Extensions() []string { return []string{"partial"} }
+
+func (partialMarkup) Unmarshal(_ string, _ []byte, v any) error {
+	v.(*struct{ Value string }).Value = "leaked"
+	return errors.New("partial")
+}
+
+type goodMarkup struct{ markup.Markup }
+
+func (goodMarkup) Extensions() []string { return []string{"good"} }
+
+func (goodMarkup) Unmarshal(string, []byte, any) error { return nil }
 
 type readsText struct{}
 

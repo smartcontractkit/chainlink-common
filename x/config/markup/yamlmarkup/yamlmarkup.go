@@ -77,9 +77,19 @@ func validKey(key string) bool {
 }
 
 // RenameTag implements [markup.Markup.RenameTag].
-func (yamlMarkup) RenameTag(key string, tag reflect.StructTag) reflect.StructTag {
+func (yamlMarkup) RenameTag(f reflect.StructField) reflect.StructTag {
+	tag := f.Tag.Get("json")
+	key, opts, _ := strings.Cut(tag, ",")
+	if !validKey(key) {
+		key = ""
+	}
+
+	if key == "" {
+		key = f.Name
+	}
+
 	// ",string" is the one option that changes how encoding/json decodes a value.
-	if _, opts, _ := strings.Cut(tag.Get("json"), ","); slices.Contains(strings.Split(opts, ","), "string") {
+	if slices.Contains(strings.Split(opts, ","), "string") {
 		key += ",string"
 	} else if key == "-" {
 		// A bare "-" tag drops the field.

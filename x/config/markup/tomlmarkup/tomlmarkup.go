@@ -77,7 +77,12 @@ func (tomlMarkup) Key(f reflect.StructField) (string, bool, error) {
 }
 
 // RenameTag implements [markup.Markup.RenameTag].
-func (tomlMarkup) RenameTag(key string, _ reflect.StructTag) reflect.StructTag {
+func (tomlMarkup) RenameTag(f reflect.StructField) reflect.StructTag {
+	key, _, _ := strings.Cut(f.Tag.Get("toml"), ",")
+	if key == "" {
+		key = f.Name
+	}
+
 	// go-toml's tag options only change how it encodes.
 	// A bare "-" tag drops the field.
 	if key == "-" {

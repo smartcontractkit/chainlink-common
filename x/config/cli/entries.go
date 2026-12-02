@@ -326,6 +326,7 @@ type entrySet struct {
 	keys   []reflect.Value
 	value  reflect.Value
 	source string
+	kind   SourceKind
 	// rank is the env var prefix's index, as the first prefix set wins.
 	rank int
 }
@@ -367,6 +368,7 @@ func (e *typedEntry[T]) decodeEntries(k leafKey, cc commandConfig, dst reflect.V
 
 			for _, s := range unique {
 				setEntry(m, s.leaf, s.keys, 0, s.value)
+				cc.sources[entryKey(s.leaf, s.keys)] = Source{s.kind, entrySourceName(s.source)}
 			}
 		}
 
@@ -406,7 +408,7 @@ func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entryS
 					return nil, fmt.Errorf("invalid value %q for %s: %w", s, name, err)
 				}
 
-				sets = splitEntries(k.each, nil, val, name, rank)
+				sets = splitEntries(k.each, nil, val, name, EnvSource, rank)
 				break
 			}
 		}
@@ -432,7 +434,7 @@ func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entryS
 			return nil, fmt.Errorf("invalid value %q for %s: %w", ev.value, ev.name, err)
 		}
 
-		sets = append(sets, entrySets(ev.leaf, keys, val, ev.name, ev.rank)...)
+		sets = append(sets, entrySets(ev.leaf, keys, val, ev.name, EnvSource, ev.rank)...)
 	}
 
 	return sets, nil
@@ -490,12 +492,12 @@ func entryEnvVars(entries []targetEntry, fieldEnvVars map[string]string) ([]entr
 func (e *typedEntry[T]) flagEntrySets(k leafKey, flags *pflag.FlagSet) []entrySet {
 	var sets []entrySet
 	if k.flag != nil && k.flag.Changed {
-		sets = splitEntries(k.each, nil, k.value(), "--"+k.flagName, 0)
+		sets = splitEntries(k.each, nil, k.value(), "--"+k.flagName, FlagSource, 0)
 	}
 
 	flags.Visit(func(f *pflag.Flag) {
 		if ef, ok := e.b.entryFlags[f]; ok && slices.Contains(k.entries, ef.leaf) {
-			sets = append(sets, entrySets(ef.leaf, ef.keys, ef.value(), "--"+f.Name, 0)...)
+			sets = append(sets, entrySets(ef.leaf, ef.keys, ef.value(), "--"+f.Name, FlagSource, 0)...)
 		}
 	})
 
@@ -513,22 +515,22 @@ func readField(v reflect.Value, path []string) reflect.Value {
 
 // Splits a whole map into its entries: --labels a=1,b=2 becomes the same as --labels.a 1 --labels.b 2, so giving
 // --labels a=1 --labels.a 3 is caught as setting it twice.
-func splitEntries(each *entryLeaf, keys []reflect.Value, m reflect.Value, source string, rank int) []entrySet {
+func splitEntries(each *entryLeaf, keys []reflect.Value, m reflect.Value, source string, kind SourceKind, rank int) []entrySet {
 	var sets []entrySet
 	for key, val := range m.Seq2() {
 		entrySource := fmt.Sprintf("%s (key %q)", source, textOf(key))
-		sets = append(sets, entrySets(each, append(slices.Clone(keys), key), val, entrySource, rank)...)
+		sets = append(sets, entrySets(each, append(slices.Clone(keys), key), val, entrySource, kind, rank)...)
 	}
 
 	return sets
 }
 
-func entrySets(leaf *entryLeaf, keys []reflect.Value, val reflect.Value, source string, rank int) []entrySet {
+func entrySets(leaf *entryLeaf, keys []reflect.Value, val reflect.Value, source string, kind SourceKind, rank int) []entrySet {
 	if leaf.each != nil && val.Kind() == reflect.Map {
-		return splitEntries(leaf.each, keys, val, source, rank)
+		return splitEntries(leaf.each, keys, val, source, kind, rank)
 	}
 
-	return []entrySet{{leaf: leaf, keys: keys, value: val, source: source, rank: rank}}
+	return []entrySet{{leaf: leaf, keys: keys, value: val, source: source, kind: kind, rank: rank}}
 }
 
 // Within one source, two values for one entry are an error, as two keys for one are. Across env var prefixes the

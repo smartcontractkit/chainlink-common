@@ -38,6 +38,16 @@ source's replaces an earlier one's. With the TOML markup from the example above:
 app --config base.toml --config prod.toml
 ```
 
+## Sources
+
+After a command decodes, `Binder.Sources` reports which source set each value. Keys are config keys with map entries
+expanded, such as `chains.mainnet.rpc`; a key left at its struct's own value is absent. Only the winning source is
+reported, and values are never included, so the result is safe to log.
+
+```go
+b.Sources(root)["database.url"] // cli.Source{Kind: cli.FlagSource, Name: "--database.url"}
+```
+
 ## Subcommands
 
 A command runs with its own structs and every ancestor's. So subcommands can share the root's

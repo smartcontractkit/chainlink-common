@@ -67,8 +67,8 @@ func ProfileWithSelector[T, S any, K comparable](
 		}
 
 		return func() {
-			entry.profiles = append(entry.profiles, func(supplied map[string]sourceLayer) error {
-				return applyProfile(entry, supplied, selector, scope, clone.Slowly(defaults).(S), profiles)
+			entry.profiles = append(entry.profiles, func(supplied map[string]sourceLayer, sources map[string]Source) error {
+				return applyProfile(entry, supplied, selector, scope, clone.Slowly(defaults).(S), profiles, sources)
 			})
 			help := entry.cmd.HelpFunc()
 			entry.cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
@@ -233,6 +233,7 @@ func snapshotSection[S, T any](entry *typedEntry[T], scope []string) S {
 
 func applyProfile[T any, K comparable, S any](
 	entry *typedEntry[T], supplied map[string]sourceLayer, selector leafKey, scope []string, base S, profiles map[K]func(*S),
+	sources map[string]Source,
 ) error {
 	vTarget := reflect.ValueOf(entry.dst).Elem()
 	// A section under a nil pointer that no source reached stays nil.
@@ -241,6 +242,7 @@ func applyProfile[T any, K comparable, S any](
 		return nil
 	}
 
+	defaults := clone.Slowly(base).(S)
 	vBase := reflect.ValueOf(&base).Elem()
 	keyPath := selector.goPath[len(scope):]
 	// Prevent an earlier Execute from impacting the target.
@@ -251,14 +253,18 @@ func applyProfile[T any, K comparable, S any](
 
 	// A key under a nil section picks no profile, but the sources still apply.
 	var key *K
+	applied := false
 	if selected.IsValid() {
 		k := selected.Interface().(K)
 		key = &k
 		decode.AllocateField(vBase, keyPath).Set(reflect.ValueOf(k))
 		if build, exists := profiles[k]; exists {
 			build(&base)
+			applied = true
 		}
 	}
+
+	built := clone.Slowly(base).(S)
 
 	for _, k := range entry.leaves {
 		layer, set := supplied[k.key]
@@ -301,8 +307,78 @@ func applyProfile[T any, K comparable, S any](
 		decode.AllocateField(vBase, keyPath).Set(reflect.ValueOf(*key))
 	}
 
+	if applied {
+		recordProfileSources(entry.leaves, selector, scope, reflect.ValueOf(&defaults).Elem(),
+			reflect.ValueOf(&built).Elem(), sources, fmt.Sprint(*key))
+	}
+
 	decode.AllocateField(vTarget, scope).Set(vBase)
 	return nil
+}
+
+// recordProfileSources marks the values the profile changed and no source overrode.
+func recordProfileSources(
+	leaves []leafKey, selector leafKey, scope []string, defaults, built reflect.Value, sources map[string]Source, name string,
+) {
+	for _, k := range leaves {
+		if !inScope(k, scope) || slices.Equal(k.goPath, selector.goPath) {
+			continue
+		}
+
+		dv := lookupField(defaults, k.goPath[len(scope):])
+		bv := lookupField(built, k.goPath[len(scope):])
+		if len(k.entries) > 0 {
+			builtEntries := entriesByName(k, bv)
+			defaultEntries := entriesByName(k, dv)
+			for key, v := range builtEntries {
+				if old, ok := defaultEntries[key]; ok && sameValue(old, v) {
+					continue
+				}
+
+				if _, set := sources[key]; !set {
+					sources[key] = Source{ProfileSource, name}
+				}
+			}
+
+			continue
+		}
+
+		if sameValue(dv, bv) {
+			continue
+		}
+
+		if _, set := sources[k.key]; !set {
+			sources[k.key] = Source{ProfileSource, name}
+		}
+	}
+}
+
+// entriesByName names each value leaf sets inside v, as its flag would.
+func entriesByName(leaf leafKey, v reflect.Value) map[string]reflect.Value {
+	out := map[string]reflect.Value{}
+	if !v.IsValid() {
+		return out
+	}
+
+	for _, el := range leaf.entries {
+		if el.each != nil {
+			continue
+		}
+
+		walkEntries(el, leaf.key, derefOrZero(v), 0, func(name string, value reflect.Value) {
+			out[name] = value
+		})
+	}
+
+	return out
+}
+
+func sameValue(a, b reflect.Value) bool {
+	if !a.IsValid() || !b.IsValid() {
+		return a.IsValid() == b.IsValid()
+	}
+
+	return reflect.DeepEqual(a.Interface(), b.Interface())
 }
 
 // In the form the field's flag takes.

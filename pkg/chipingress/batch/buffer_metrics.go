@@ -11,8 +11,9 @@ import (
 
 // bufferPressureGauges exports chip_ingress.batch.buffered_messages and
 // chip_ingress.batch.buffered_bytes for the started batch clients of this
-// process, aggregated per client_name, from one callback registered on the
-// current global meter provider when the first client starts.
+// process, aggregated per client_name, through one callback per meter
+// provider, registered on the current global provider when the first client
+// starts under it.
 //
 // One aggregate callback, not one per client: two clients sharing a
 // client_name (or both unnamed) would observe the same series and OTel keeps
@@ -27,14 +28,13 @@ import (
 var bufferPressureGauges bufferPressure
 
 type bufferPressure struct {
-	// regMu serializes registration and guards provider/msgs/bytes. It must
-	// never be held by observe: the SDK invokes callbacks while holding its
-	// pipeline lock, so observe blocking on regMu while start holds it across
-	// an OTel call would deadlock the two.
+	// regMu serializes registration and records which provider the callback
+	// is registered against. It must never be held by observe: the SDK
+	// invokes callbacks while holding its pipeline lock, so observe blocking
+	// on regMu while start holds it across an OTel call would deadlock the
+	// two.
 	regMu    sync.Mutex
 	provider otelmetric.MeterProvider // provider whose meter carries the callback; nil until first Start
-	msgs     otelmetric.Int64ObservableGauge
-	bytes    otelmetric.Int64ObservableGauge
 
 	mu      sync.RWMutex
 	clients map[*Client]struct{}
@@ -84,10 +84,16 @@ func (p *bufferPressure) register(mp otelmetric.MeterProvider, c *Client) bool {
 		c.log.Warnw("failed to create buffered_bytes gauge", "error", err)
 		return false
 	}
-	// Written before RegisterCallback: the SDK's pipeline lock then orders
-	// the writes before any collection that invokes observe.
-	p.msgs, p.bytes = msgs, buffered
-	if _, err := meter.RegisterCallback(p.observe, msgs, buffered); err != nil {
+	// The callback captures its own gauges instead of reading shared fields:
+	// a later registration on a different provider must not rewrite what an
+	// older provider's callback observes. With shared handles, a provider
+	// swap while the old provider still collects would drop its observations
+	// (the SDK only accepts the instruments a callback registered) and race
+	// on the shared fields.
+	observe := func(_ context.Context, o otelmetric.Observer) error {
+		return p.observe(o, msgs, buffered)
+	}
+	if _, err := meter.RegisterCallback(observe, msgs, buffered); err != nil {
 		c.log.Warnw("failed to register buffer pressure callback", "error", err)
 		return false
 	}
@@ -102,8 +108,12 @@ func (p *bufferPressure) stop(c *Client) {
 	delete(p.clients, c)
 }
 
-// observe sums buffer pressure across live clients per client_name.
-func (p *bufferPressure) observe(_ context.Context, o otelmetric.Observer) error {
+// observe reports buffer pressure summed across live clients per
+// client_name, through the gauges of one specific registration. Each
+// registration captures its own gauges, so a provider swap leaves older
+// callbacks observing their own instruments: the two series are merely
+// duplicated (identical values) while both providers live, never wrong.
+func (p *bufferPressure) observe(o otelmetric.Observer, msgs, buffered otelmetric.Int64ObservableGauge) error {
 	// mu only, never regMu (see bufferPressure).
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -124,8 +134,8 @@ func (p *bufferPressure) observe(_ context.Context, o otelmetric.Observer) error
 		if name != "" {
 			opts = append(opts, otelmetric.WithAttributes(attribute.String("client_name", name)))
 		}
-		o.ObserveInt64(p.msgs, t.msgs, opts...)
-		o.ObserveInt64(p.bytes, t.buffered, opts...)
+		o.ObserveInt64(msgs, t.msgs, opts...)
+		o.ObserveInt64(buffered, t.buffered, opts...)
 	}
 	return nil
 }

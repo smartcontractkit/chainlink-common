@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"google.golang.org/grpc"
 
@@ -292,6 +294,76 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 			dp := mustInt64GaugePointWithAttr(t, cfg, "client_name", tc.name)
 			assert.True(t, hasIntAttr(dp.Attributes, "max_buffered_bytes", int(tc.budget)))
 		}
+	})
+
+	t.Run("registering on a new provider does not disturb a still-collecting old one", func(t *testing.T) {
+		prev := otel.GetMeterProvider()
+		defer otel.SetMeterProvider(prev)
+
+		// Provider A stays alive and collecting across the swap.
+		readerA := sdkmetric.NewManualReader()
+		providerA := sdkmetric.NewMeterProvider(sdkmetric.WithReader(readerA))
+		defer func() { require.NoError(t, providerA.Shutdown(t.Context())) }()
+		otel.SetMeterProvider(providerA)
+
+		mockA := mocks.NewClient(t)
+		mockA.EXPECT().PublishBatch(mock.Anything, mock.Anything).
+			Return(&chipingress.PublishResponse{}, nil).Maybe()
+		mockA.EXPECT().Close().Return(nil).Maybe()
+		clientA, err := NewBatchClient(mockA,
+			WithClientName("buffer_metrics_swap"),
+			WithBatchSize(10),
+			WithBatchInterval(time.Hour), // the batch never flushes: bytes stay reserved
+			WithMaxBufferedBytes(1<<20),
+		)
+		require.NoError(t, err)
+		clientA.Start(t.Context())
+		defer clientA.Stop()
+		require.NoError(t, clientA.QueueMessage(bufferedBytesEvent("e1", 256), nil))
+		require.NoError(t, clientA.QueueMessage(bufferedBytesEvent("e2", 256), nil))
+		require.Eventually(t, func() bool { return clientA.BufferedBytes() > 0 },
+			time.Second, 5*time.Millisecond)
+
+		// Swap in provider B while A still collects.
+		readerB := sdkmetric.NewManualReader()
+		providerB := sdkmetric.NewMeterProvider(sdkmetric.WithReader(readerB))
+		defer func() { require.NoError(t, providerB.Shutdown(t.Context())) }()
+		otel.SetMeterProvider(providerB)
+
+		// Hammer A's reader while a client registers on B: A's callback must
+		// keep observing A's own gauges, with no shared handles to race on.
+		stopCollect := make(chan struct{})
+		collectDone := make(chan struct{})
+		go func() {
+			defer close(collectDone)
+			var rm metricdata.ResourceMetrics
+			for {
+				select {
+				case <-stopCollect:
+					return
+				default:
+					_ = readerA.Collect(context.Background(), &rm)
+				}
+			}
+		}()
+
+		mockB := mocks.NewClient(t)
+		mockB.EXPECT().Close().Return(nil).Maybe()
+		clientB, err := NewBatchClient(mockB, WithClientName("buffer_metrics_swap"))
+		require.NoError(t, err)
+		clientB.Start(t.Context())
+		clientB.Stop()
+
+		close(stopCollect)
+		<-collectDone
+
+		var rmA metricdata.ResourceMetrics
+		require.NoError(t, readerA.Collect(t.Context(), &rmA))
+		buffered := mustInt64GaugePointWithAttr(t,
+			mustInt64Gauge(t, rmA, "chip_ingress.batch.buffered_bytes"),
+			"client_name", "buffer_metrics_swap")
+		assert.Equal(t, clientA.BufferedBytes(), buffered.Value,
+			"the replaced provider keeps observing its own gauges")
 	})
 
 	t.Run("gauges are not observed after Stop", func(t *testing.T) {

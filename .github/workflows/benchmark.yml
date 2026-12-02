@@ -8,9 +8,14 @@ on:
     branches:
       - main
 
+permissions: {}
+
 jobs:
   benchmark:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write       # push benchmark history to the gh-pages branch and post commit comments
+      pull-requests: write  # leave benchmark review comments on pull requests
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4

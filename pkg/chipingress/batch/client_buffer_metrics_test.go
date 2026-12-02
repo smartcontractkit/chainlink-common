@@ -2,6 +2,7 @@ package batch
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,6 +49,25 @@ func findMetric(rm metricdata.ResourceMetrics, name string) (metricdata.Metrics,
 	return metricdata.Metrics{}, false
 }
 
+// assertNoGaugePointWithAttr fails when a gauge carries a datapoint matching
+// key=want. The metric itself may exist with other clients' datapoints: the
+// registry is process-wide and tests elsewhere start clients without stopping
+// them, so those clients stay observed under any later provider. Only the
+// datapoint owned by this test is assertable.
+func assertNoGaugePointWithAttr(t *testing.T, rm metricdata.ResourceMetrics, name, key, want string) {
+	t.Helper()
+	m, found := findMetric(rm, name)
+	if !found {
+		return
+	}
+	g, ok := m.Data.(metricdata.Gauge[int64])
+	require.True(t, ok)
+	for _, dp := range g.DataPoints {
+		assert.False(t, hasStringAttr(dp.Attributes, key, want),
+			"gauge %s must not carry a datapoint with %s=%s", name, key, want)
+	}
+}
+
 // blockingPublish holds every publish until release closes, so queued
 // messages pile up behind it and the buffer stays observably full.
 func blockingPublish(release <-chan struct{}) func(context.Context, *chipingress.CloudEventBatch, ...grpc.CallOption) (*chipingress.PublishResponse, error) {
@@ -55,6 +75,18 @@ func blockingPublish(release <-chan struct{}) func(context.Context, *chipingress
 		<-release
 		return &chipingress.PublishResponse{}, nil
 	}
+}
+
+// newRelease pairs a blockingPublish release channel with an idempotent
+// closer. The cleanup unblocks a stalled publish so a failing assertion
+// cannot hang the test inside Stop.
+func newRelease(t *testing.T) (<-chan struct{}, func()) {
+	t.Helper()
+	release := make(chan struct{})
+	var once sync.Once
+	doRelease := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(doRelease)
+	return release, doRelease
 }
 
 func TestBatchClient_BufferPressureGauges(t *testing.T) {
@@ -85,7 +117,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		reader, restore := useTestMeterProvider(t)
 		defer restore()
 
-		release := make(chan struct{})
+		release, doRelease := newRelease(t)
 		mockClient := mocks.NewClient(t)
 		mockClient.EXPECT().PublishBatch(mock.Anything, mock.Anything).
 			RunAndReturn(blockingPublish(release)).Times(3)
@@ -123,7 +155,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 			"client_name", bufferMetricsTestClientName)
 		assert.Zero(t, buffered.Value, "no byte budget set: buffered_bytes is untracked (0)")
 
-		close(release)
+		doRelease()
 		for range 3 {
 			require.NoError(t, <-done)
 		}
@@ -139,7 +171,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		reader, restore := useTestMeterProvider(t)
 		defer restore()
 
-		release := make(chan struct{})
+		release, doRelease := newRelease(t)
 		mockClient := mocks.NewClient(t)
 		mockClient.EXPECT().PublishBatch(mock.Anything, mock.Anything).
 			RunAndReturn(blockingPublish(release)).Times(2)
@@ -174,7 +206,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		assert.Positive(t, buffered.Value, "reserved bytes cover in-flight messages")
 		assert.Equal(t, client.BufferedBytes(), buffered.Value, "gauge matches BufferedBytes()")
 
-		close(release)
+		doRelease()
 		for range 2 {
 			require.NoError(t, <-done)
 		}
@@ -201,7 +233,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		idle.Start(t.Context())
 		defer idle.Stop()
 
-		release := make(chan struct{})
+		release, doRelease := newRelease(t)
 		mockClient := mocks.NewClient(t)
 		mockClient.EXPECT().PublishBatch(mock.Anything, mock.Anything).
 			RunAndReturn(blockingPublish(release)).Times(4)
@@ -236,7 +268,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 			"client_name", bufferMetricsTestClientName)
 		assert.Equal(t, blocked.BufferedBytes(), buffered.Value)
 
-		close(release)
+		doRelease()
 		for range 4 {
 			require.NoError(t, <-done)
 		}
@@ -261,10 +293,8 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		// Registration happens on Start: a queued-but-never-started client is
 		// neither observed nor retained by the meter.
 		rm := collectResourceMetrics(t, reader)
-		_, found := findMetric(rm, "chip_ingress.batch.buffered_messages")
-		assert.False(t, found)
-		_, found = findMetric(rm, "chip_ingress.batch.buffered_bytes")
-		assert.False(t, found)
+		assertNoGaugePointWithAttr(t, rm, "chip_ingress.batch.buffered_messages", "client_name", "buffer_metrics_unstarted")
+		assertNoGaugePointWithAttr(t, rm, "chip_ingress.batch.buffered_bytes", "client_name", "buffer_metrics_unstarted")
 		client.Stop()
 	})
 
@@ -379,9 +409,7 @@ func TestBatchClient_BufferPressureGauges(t *testing.T) {
 		client.Stop()
 
 		rm := collectResourceMetrics(t, reader)
-		_, found := findMetric(rm, "chip_ingress.batch.buffered_messages")
-		assert.False(t, found, "buffered_messages must not be observed after Stop")
-		_, found = findMetric(rm, "chip_ingress.batch.buffered_bytes")
-		assert.False(t, found, "buffered_bytes must not be observed after Stop")
+		assertNoGaugePointWithAttr(t, rm, "chip_ingress.batch.buffered_messages", "client_name", bufferMetricsTestClientName)
+		assertNoGaugePointWithAttr(t, rm, "chip_ingress.batch.buffered_bytes", "client_name", bufferMetricsTestClientName)
 	})
 }

@@ -31,7 +31,7 @@ func bindLeafFlag(entry targetEntry, m fieldMeta, doc string) (leafKey, error) {
 		goPath:   m.goPath,
 		goType:   m.field.Type,
 		fileType: fileType,
-		tag:      m.field.Tag,
+		field:    m.field,
 		required: isRequired(m.field),
 	}
 	// pflag panics on a redefinition.

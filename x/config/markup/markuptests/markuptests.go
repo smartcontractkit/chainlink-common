@@ -37,7 +37,7 @@ func Run(t *testing.T, lang markup.Markup) {
 			SecretString config.SecretString
 			Timestamp    config.Timestamp
 		}
-		require.NoError(t, lang.Unmarshal(data, &got), string(data))
+		require.NoError(t, lang.Unmarshal("", data, &got), string(data))
 
 		require.Equal(t, 1500*config.Byte, got.Size)
 		require.Equal(t, 90*time.Second, got.Duration.Duration())
@@ -68,7 +68,7 @@ func Run(t *testing.T, lang markup.Markup) {
 				require.NoError(t, err)
 
 				got := configWithDiscard{Keep: "default"}
-				require.NoError(t, markup.Decode(lang, data, &got), string(data))
+				require.NoError(t, markup.Decode(lang, "", data, &got), string(data))
 				require.Equal(t, configWithDiscard{Keep: "kept"}, got)
 				r, err := lang.Marshal(got)
 				require.NoError(t, err)

@@ -34,7 +34,7 @@ func TestDecode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &decodeConfig{LogLevel: "debug", Port: 9, Chains: map[uint32]string{2: "b"}}
-			require.NoError(t, markup.Decode(tc.lang, []byte(tc.doc), c))
+			require.NoError(t, markup.Decode(tc.lang, "", []byte(tc.doc), c))
 			assert.Equal(t, "info", c.LogLevel)
 			assert.Equal(t, uint16(9), c.Port)
 			assert.Equal(t, map[uint32]string{2: "b", 16: "a"}, c.Chains)
@@ -53,12 +53,12 @@ func TestDecodeErrors(t *testing.T) {
 		{"yaml", yamlmarkup.New(), "Typo: 1\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := markup.Decode(tc.lang, []byte(tc.doc), &decodeConfig{})
+			err := markup.Decode(tc.lang, "", []byte(tc.doc), &decodeConfig{})
 			require.ErrorContains(t, err, "Typo")
 		})
 	}
 
-	err := markup.Decode(tomlmarkup.New(), []byte("[Chains]\n16 = \"a\"\n0x10 = \"b\"\n"), &decodeConfig{LogLevel: "info"})
+	err := markup.Decode(tomlmarkup.New(), "", []byte("[Chains]\n16 = \"a\"\n0x10 = \"b\"\n"), &decodeConfig{LogLevel: "info"})
 	require.EqualError(t, err, `Chains: keys "0x10" and "16" are both 16`)
 
 	t.Run("required", func(t *testing.T) {
@@ -71,14 +71,14 @@ func TestDecodeErrors(t *testing.T) {
 		} {
 			var c requiredConfig
 
-			err := markup.Decode(tc.lang, []byte(tc.doc), &c)
+			err := markup.Decode(tc.lang, "", []byte(tc.doc), &c)
 			require.EqualError(t, err, "listen-port failed on the 'required' tag")
 		}
 	})
 
 	t.Run("target", func(t *testing.T) {
 		lang := tomlmarkup.New()
-		require.EqualError(t, markup.Decode(lang, nil, decodeConfig{}), "target must be a non-nil pointer to struct")
-		assert.ErrorIs(t, markup.Decode(nil, nil, &decodeConfig{}), markup.Err)
+		require.EqualError(t, markup.Decode(lang, "", nil, decodeConfig{}), "target must be a non-nil pointer to struct")
+		assert.ErrorIs(t, markup.Decode(nil, "", nil, &decodeConfig{}), markup.Err)
 	})
 }

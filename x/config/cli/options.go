@@ -14,8 +14,12 @@ type Options struct {
 	// BaseConfig is layered under every --config file, usually embedded, so defaults live in a file operators can read.
 	BaseConfig []byte
 
+	// BaseConfigExtension is BaseConfig's file extension without the dot, such as "toml". It is evidence of the format,
+	// so a markup from NewMulti uses the one language instead of trying each. Empty will attempt all languages.
+	BaseConfigExtension string
+
 	// DefaultConfigPath is read, if it exists, when no --config is given.
-	// Empty means config.<extension> in the working directory.
+	// Empty means config.<extension> for each of Markup's extensions, layered lowest priority first, so the first wins.
 	DefaultConfigPath string
 }
 

@@ -14,14 +14,14 @@ func TestMarkup(t *testing.T) {
 	markuptests.Run(t, New())
 }
 
-func TestExtension(t *testing.T) {
-	assert.Equal(t, "yaml", New().Extension())
+func TestExtensions(t *testing.T) {
+	assert.Equal(t, []string{"yaml", "yml", "json"}, New().Extensions())
 }
 
 func TestUnmarshal(t *testing.T) {
 	var doc struct{ Port int }
-	require.EqualError(t, New().Unmarshal([]byte("a: 1\n"), &doc), `error unmarshaling JSON: while decoding JSON: json: unknown field "a"`)
-	require.EqualError(t, New().Unmarshal(nil, doc), "decoding can only be performed into a non-nil pointer, not struct { Port int }")
+	require.EqualError(t, New().Unmarshal("", []byte("a: 1\n"), &doc), `error unmarshaling JSON: while decoding JSON: json: unknown field "a"`)
+	require.EqualError(t, New().Unmarshal("", nil, doc), "decoding can only be performed into a non-nil pointer, not struct { Port int }")
 }
 
 func TestMarshal(t *testing.T) {
@@ -50,16 +50,19 @@ func TestKey(t *testing.T) {
 		{reflect.StructField{Name: "V", Type: str, Tag: `json:"k,omitempty"`}, "k", true},
 		{reflect.StructField{Name: "V", Type: str, Tag: `json:"a\"b"`}, "V", true},
 	} {
-		key, ok := New().Key(tc.field)
+		key, ok, err := New().Key(tc.field)
+		require.NoError(t, err, tc.field)
 		assert.Equal(t, tc.key, key, tc.field)
 		assert.Equal(t, tc.ok, ok, tc.field)
 	}
 }
 
 func TestRenameTag(t *testing.T) {
-	assert.Equal(t, reflect.StructTag(`json:"k"`), New().RenameTag("k", `json:"x,omitempty"`))
-	assert.Equal(t, reflect.StructTag(`json:"k,string"`), New().RenameTag("k", `json:"x,omitempty,string"`))
-	assert.Equal(t, reflect.StructTag(`json:"-,"`), New().RenameTag("-", ""))
+	assert.Equal(t, reflect.StructTag(`json:"x"`), New().RenameTag(reflect.StructField{Name: "V", Tag: `json:"x,omitempty"`}))
+	assert.Equal(t, reflect.StructTag(`json:"x,string"`),
+		New().RenameTag(reflect.StructField{Name: "V", Tag: `json:"x,omitempty,string"`}))
+	assert.Equal(t, reflect.StructTag(`json:"V"`), New().RenameTag(reflect.StructField{Name: "V"}))
+	assert.Equal(t, reflect.StructTag(`json:"-,"`), New().RenameTag(reflect.StructField{Name: "V", Tag: `json:"-"`}))
 }
 
 func TestIsLeaf(t *testing.T) {

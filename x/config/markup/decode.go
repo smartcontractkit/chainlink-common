@@ -14,12 +14,12 @@ import (
 
 // Decode decodes one document into v strictly, as the cli reads a config file, then checks its validate tags. Map keys
 // are parsed as text, so a key type the language can't read itself still works, and two texts for one key are an
-// error. Failures are named by config key.
+// error. Failures are named by config key. ext is the document's file extension without the dot, or "" if it has none.
 //
 // A key the document leaves out leaves v's own value alone, so defaults can stay in code; only pointer sections on the
 // way to a set field are allocated, so an untouched optional *struct stays nil. A map's entries merge by key over the
 // field's own value, as they do over a default at every cli source.
-func Decode(lang Markup, data []byte, v any) error {
+func Decode(lang Markup, ext string, data []byte, v any) error {
 	if lang == nil {
 		return Err
 	}
@@ -40,7 +40,7 @@ func Decode(lang Markup, data []byte, v any) error {
 
 	// Pointers tell a key the document left out from one set to the zero value.
 	fileValues := reflect.New(w.keys.FileValuesType(lang))
-	if err := lang.Unmarshal(data, fileValues.Interface()); err != nil {
+	if err := lang.Unmarshal(ext, data, fileValues.Interface()); err != nil {
 		return err
 	}
 
@@ -104,7 +104,11 @@ type keyWalker struct {
 // would set are an error.
 func (w *keyWalker) walk(t reflect.Type, fileKey, goPath []string, ancestors []reflect.Type) error {
 	for f := range t.Fields() {
-		key, read := w.lang.Key(f)
+		key, read, err := w.lang.Key(f)
+		if err != nil {
+			return err
+		}
+
 		// The markup's decoder never reads it, so nothing else may either.
 		if !read || (!f.IsExported() && key != "") {
 			continue
@@ -125,7 +129,7 @@ func (w *keyWalker) walk(t reflect.Type, fileKey, goPath []string, ancestors []r
 				return fmt.Errorf("%s: %w", f.Name, err)
 			}
 
-			if err = w.keys.Add(childKey, fileType, f.Tag, w.lang); err != nil {
+			if err = w.keys.Add(childKey, fileType, f, w.lang); err != nil {
 				return err
 			}
 

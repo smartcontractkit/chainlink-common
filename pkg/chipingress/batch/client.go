@@ -186,6 +186,7 @@ func NewBatchClient(client chipingress.Client, opts ...Opt) (*Client, error) {
 func (b *Client) Start(ctx context.Context) {
 	b.metrics.recordConfig(ctx, b)
 	b.started = true
+	bufferPressureGauges.start(b)
 
 	// Detach from the caller's cancellation but keep its values (trace IDs, etc.).
 	// This avoids retaining a startup context whose cancellation we don't control.
@@ -256,6 +257,10 @@ func (b *Client) Stop() {
 
 		// Release per-stream seqnum state to avoid unbounded growth from high-cardinality source/type values.
 		b.clearCounters()
+
+		// Stop observing this client's buffer pressure. See bufferPressure
+		// for why the callback itself is never unregistered.
+		bufferPressureGauges.stop(b)
 
 		if err := b.client.Close(); err != nil {
 			b.log.Warnw("failed to close chip ingress client", "error", err)
@@ -836,6 +841,7 @@ func (m *batchClientMetrics) recordConfig(ctx context.Context, c *Client) {
 			attribute.Bool("clone_event", c.cloneEvent),
 			attribute.Bool("transaction_enabled", c.transactionEnabled),
 			attribute.Int("max_grpc_request_size_bytes", c.maxGRPCRequestSize),
+			attribute.Int64("max_buffered_bytes", c.maxBufferedBytes),
 		)...,
 	)))
 }

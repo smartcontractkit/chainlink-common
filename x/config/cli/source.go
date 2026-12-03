@@ -4,6 +4,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -16,18 +17,18 @@ import (
 // SourceKind is the kind of source a value came from.
 type SourceKind int
 
-// SourceKind values, suffixed because Profile is the profile option's function.
+// SourceKind values, prefixed so they sort together.
 const (
-	// FlagSource is a command-line flag, such as --chain.id.
-	FlagSource SourceKind = iota
-	// EnvSource is an env var, such as APP_CHAIN_ID.
-	EnvSource
-	// FileSource is a --config file, named by its path.
-	FileSource
-	// BaseConfigSource is [Options].BaseConfig.
-	BaseConfigSource
-	// ProfileSource is a profile, named by its key.
-	ProfileSource
+	// SourceFlag is a command-line flag, such as --chain.id.
+	SourceFlag SourceKind = iota
+	// SourceEnv is an env var, such as APP_CHAIN_ID.
+	SourceEnv
+	// SourceFile is a --config file, named by its path.
+	SourceFile
+	// SourceBaseConfig is [Options].BaseConfig.
+	SourceBaseConfig
+	// SourceProfile is a profile, named by its key.
+	SourceProfile
 )
 
 // Source names a source without its value, so it is safe to log.
@@ -43,15 +44,91 @@ type Source struct {
 //
 // Sources returns nil before the command's first decode.
 func (b *Binder) Sources(cmd *cobra.Command) map[string]Source {
-	return maps.Clone(b.sources[cmd])
+	return b.sources[cmd].flatten()
 }
+
+// sourceSet records each value's winning source by path segments, so a map key holding '.' stays one key. It also
+// records the map entries a source replaced whole, since such a replacement drops every value inside the entry.
+type sourceSet struct {
+	values   map[string]sourceValue
+	replaced map[string]struct{}
+}
+
+type sourceValue struct {
+	path   []string
+	source Source
+}
+
+func newSourceSet() *sourceSet {
+	return &sourceSet{values: map[string]sourceValue{}, replaced: map[string]struct{}{}}
+}
+
+// pathKey encodes segments losslessly, so a prefix test finds only descendants.
+func pathKey(path []string) string {
+	var b strings.Builder
+	for _, segment := range path {
+		b.WriteString(strconv.Itoa(len(segment)))
+		b.WriteByte(':')
+		b.WriteString(segment)
+	}
+
+	return b.String()
+}
+
+func (s *sourceSet) record(path []string, source Source) {
+	s.values[pathKey(path)] = sourceValue{path: path, source: source}
+}
+
+func (s *sourceSet) source(path []string) (Source, bool) {
+	v, ok := s.values[pathKey(path)]
+	return v.source, ok
+}
+
+func (s *sourceSet) replaceEntry(path []string) {
+	prefix := pathKey(path)
+	for key := range s.values {
+		if strings.HasPrefix(key, prefix) {
+			delete(s.values, key)
+		}
+	}
+
+	s.replaced[prefix] = struct{}{}
+}
+
+// replacedWithin reports whether a source replaced an entry the path is inside.
+func (s *sourceSet) replacedWithin(path []string) bool {
+	for i := 1; i <= len(path); i++ {
+		if _, ok := s.replaced[pathKey(path[:i])]; ok {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (s *sourceSet) flatten() map[string]Source {
+	if s == nil {
+		return nil
+	}
+
+	out := make(map[string]Source, len(s.values))
+	for _, key := range slices.Sorted(maps.Keys(s.values)) {
+		v := s.values[key]
+		out[strings.Join(v.path, ".")] = v.source
+	}
+
+	return out
+}
+
+// fieldPath splits a field's key, whose segments never hold a '.'.
+func fieldPath(key string) []string { return strings.Split(key, ".") }
 
 // documentSources records which config keys a document sets. It reads the document again as generic values, since a
 // decoded struct no longer tells a key it left out from one set to the zero value.
 type documentSources struct {
 	lang   markup.Markup
 	source Source
-	out    map[string]Source
+	out    *sourceSet
 }
 
 // addDocumentSources records the config keys doc sets in e's struct.
@@ -95,6 +172,11 @@ func (s *documentSources) structValue(t reflect.Type, doc map[string]any, path [
 
 		raw, ok := documentValue(doc, key, s.lang)
 		if !ok {
+			continue
+		}
+
+		// A null leaves the field's presence pointer nil, so the document doesn't set it.
+		if raw == nil {
 			continue
 		}
 
@@ -151,7 +233,7 @@ func (s *documentSources) mapEntries(t reflect.Type, raw any, path []string, anc
 		}
 
 		// A later document replaces the whole entry, not just the keys it holds.
-		entryPath := append(slices.Clone(path), textOf(key))
+		entryPath := append(slices.Clone(path), keyText(key))
 		s.replaceEntry(entryPath)
 
 		elem := commentparsing.DerefType(t.Elem())
@@ -176,21 +258,22 @@ func (s *documentSources) mapEntries(t reflect.Type, raw any, path []string, anc
 }
 
 func (s *documentSources) record(path []string) {
-	s.out[strings.Join(path, ".")] = s.source
+	s.out.record(path, s.source)
 }
 
-// entryKey names a value set inside a map as the entry's flag would, with each key filled in.
-func entryKey(leaf *entryLeaf, keys []reflect.Value) string {
+// entryPath names a value set inside a map as segments, with each key kept whole so a key holding '.' can't read as
+// nested keys.
+func entryPath(leaf *entryLeaf, keys []reflect.Value) []string {
 	parts := strings.Split(leaf.key, "."+cliKeyPlaceholder)
-	var b strings.Builder
-	b.WriteString(parts[0])
+	path := strings.Split(parts[0], ".")
 	for i, key := range keys {
-		b.WriteByte('.')
-		b.WriteString(textOf(key))
-		b.WriteString(parts[i+1])
+		path = append(path, keyText(key))
+		if rest := parts[i+1]; rest != "" {
+			path = append(path, strings.Split(strings.TrimPrefix(rest, "."), ".")...)
+		}
 	}
 
-	return b.String()
+	return path
 }
 
 // entrySourceName drops the entry key a whole-map source was split with, keeping the source itself.
@@ -200,25 +283,20 @@ func entrySourceName(source string) string {
 }
 
 // recordMapSources names each entry a map value sets, as a flag for that entry would.
-func recordMapSources(key string, m reflect.Value, src Source, out map[string]Source) {
+func recordMapSources(key string, m reflect.Value, src Source, out *sourceSet) {
+	path := fieldPath(key)
 	if !canText(m.Type().Key()) {
-		out[key] = src
+		out.record(path, src)
 		return
 	}
 
-	for _, entryKey := range m.MapKeys() {
-		out[key+"."+textOf(entryKey)] = src
+	for _, entry := range m.MapKeys() {
+		out.record(append(slices.Clone(path), keyText(entry)), src)
 	}
 }
 
 func (s *documentSources) replaceEntry(path []string) {
-	prefix := strings.Join(path, ".") + "."
-	exact := strings.Join(path, ".")
-	for key := range s.out {
-		if key == exact || strings.HasPrefix(key, prefix) {
-			delete(s.out, key)
-		}
-	}
+	s.out.replaceEntry(path)
 }
 
 // documentValue reads a document's key as the markup would, including its case rules.

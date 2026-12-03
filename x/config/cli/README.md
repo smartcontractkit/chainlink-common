@@ -45,7 +45,7 @@ expanded, such as `chains.mainnet.rpc`; a key left at its struct's own value is 
 reported, and values are never included, so the result is safe to log.
 
 ```go
-b.Sources(root)["database.url"] // cli.Source{Kind: cli.FlagSource, Name: "--database.url"}
+b.Sources(root)["database.url"] // cli.Source{Kind: cli.SourceFlag, Name: "--database.url"}
 ```
 
 ## Subcommands

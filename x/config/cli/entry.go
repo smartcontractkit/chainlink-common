@@ -77,7 +77,7 @@ type typedEntry[T any] struct {
 	ns string
 
 	// profiles run after the sources are decoded, given the leaves a source set and the sources' keys.
-	profiles []func(supplied map[string]sourceLayer, sources map[string]Source) error
+	profiles []func(supplied map[string]sourceLayer, sources *sourceSet) error
 
 	// profileSelectors holds each registered profile's selector, so a new one overlapping its section fails Register:
 	// each profile rebuilds its whole section, so two on one section would drop each other's values.
@@ -130,7 +130,7 @@ func (e *typedEntry[T]) sources(k leafKey, cc commandConfig) ([]sourcedValue, er
 	var vals []sourcedValue
 	if k.flag != nil {
 		if k.flag.Changed {
-			vals = append(vals, sourcedValue{k.value(), Source{FlagSource, "--" + k.flagName}})
+			vals = append(vals, sourcedValue{k.value(), Source{SourceFlag, "--" + k.flagName}})
 		}
 
 		for _, name := range e.envVars(k) {
@@ -141,7 +141,7 @@ func (e *typedEntry[T]) sources(k leafKey, cc commandConfig) ([]sourcedValue, er
 					return nil, fmt.Errorf("invalid value %q for %s: %w", s, name, err)
 				}
 
-				vals = append(vals, sourcedValue{val, Source{EnvSource, name}})
+				vals = append(vals, sourcedValue{val, Source{SourceEnv, name}})
 				break
 			}
 		}
@@ -154,7 +154,7 @@ func (e *typedEntry[T]) sources(k leafKey, cc commandConfig) ([]sourcedValue, er
 		}
 
 		// Files are recorded as they are read, so only the value is needed here.
-		vals = append(vals, sourcedValue{val, Source{FileSource, ""}})
+		vals = append(vals, sourcedValue{val, Source{SourceFile, ""}})
 	}
 
 	return vals, nil
@@ -255,15 +255,15 @@ func (e *typedEntry[T]) decode(cc commandConfig) error {
 
 			f.Set(v)
 			for _, sv := range vals {
-				if sv.source.Kind != FileSource {
+				if sv.source.Kind != SourceFile {
 					recordMapSources(k.key, sv.value, sv.source, cc.sources)
 				}
 			}
 		} else {
 			supplied[k.key] = nil
 			f.Set(vals[0].value)
-			if vals[0].source.Kind != FileSource {
-				cc.sources[k.key] = vals[0].source
+			if vals[0].source.Kind != SourceFile {
+				cc.sources.record(fieldPath(k.key), vals[0].source)
 			}
 		}
 	}

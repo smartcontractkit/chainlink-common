@@ -33,7 +33,7 @@ type Binder struct {
 	entryFlags      map[*pflag.Flag]entryFlag
 	addingEntryFlag bool
 	normalizing     map[*cobra.Command]bool
-	sources         map[*cobra.Command]map[string]Source
+	sources         map[*cobra.Command]*sourceSet
 }
 
 // New requires opts.Markup.
@@ -54,7 +54,7 @@ func New(opts Options) (*Binder, error) {
 		entryTemplates: map[*pflag.Flag]*entryLeaf{},
 		entryFlags:     map[*pflag.Flag]entryFlag{},
 		normalizing:    map[*cobra.Command]bool{},
-		sources:        map[*cobra.Command]map[string]Source{},
+		sources:        map[*cobra.Command]*sourceSet{},
 	}
 	cobra.OnInitialize(b.wire)
 	return b, nil
@@ -297,7 +297,7 @@ func (b *Binder) decode(c *cobra.Command) error {
 	}
 
 	// A failed decode must not leave the previous execute's sources behind.
-	b.sources[c] = map[string]Source{}
+	b.sources[c] = newSourceSet()
 
 	// The whole tree, not just c's path: Register can't see commands attached after it, and a clash should fail every
 	// command, not only the ones it affects.
@@ -382,7 +382,7 @@ func (b *Binder) loadConfigFiles(cmd *cobra.Command, cc commandConfig) (reflect.
 	}
 
 	if len(b.opts.BaseConfig) > 0 {
-		if err := layer(b.opts.BaseConfig, "Options.BaseConfig", "Options.BaseConfig", BaseConfigSource); err != nil {
+		if err := layer(b.opts.BaseConfig, "Options.BaseConfig", "Options.BaseConfig", SourceBaseConfig); err != nil {
 			return reflect.Value{}, err
 		}
 	}
@@ -419,7 +419,7 @@ func (b *Binder) loadConfigFiles(cmd *cobra.Command, cc commandConfig) (reflect.
 			return reflect.Value{}, fmt.Errorf("failed to read config file %q: %w", path, err)
 		}
 
-		if err = layer(data, fmt.Sprintf("config file %q", path), path, FileSource); err != nil {
+		if err = layer(data, fmt.Sprintf("config file %q", path), path, SourceFile); err != nil {
 			return reflect.Value{}, err
 		}
 	}
@@ -435,6 +435,6 @@ type commandConfig struct {
 	// fieldEnvVars maps each field's env vars to its key.
 	fieldEnvVars map[string]string
 	entryEnvVars []entryEnvVar
-	// sources records each value's winning source, keyed by config key.
-	sources map[string]Source
+	// sources records each value's winning source.
+	sources *sourceSet
 }

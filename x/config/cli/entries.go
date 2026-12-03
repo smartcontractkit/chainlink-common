@@ -368,7 +368,12 @@ func (e *typedEntry[T]) decodeEntries(k leafKey, cc commandConfig, dst reflect.V
 
 			for _, s := range unique {
 				setEntry(m, s.leaf, s.keys, 0, s.value)
-				cc.sources[entryKey(s.leaf, s.keys)] = Source{s.kind, entrySourceName(s.source)}
+				path := entryPath(s.leaf, s.keys)
+				if s.replacesEntry() {
+					cc.sources.replaceEntry(path)
+				}
+
+				cc.sources.record(path, Source{s.kind, entrySourceName(s.source)})
 			}
 		}
 
@@ -408,7 +413,7 @@ func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entryS
 					return nil, fmt.Errorf("invalid value %q for %s: %w", s, name, err)
 				}
 
-				sets = splitEntries(k.each, nil, val, name, EnvSource, rank)
+				sets = splitEntries(k.each, nil, val, name, SourceEnv, rank)
 				break
 			}
 		}
@@ -434,7 +439,7 @@ func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entryS
 			return nil, fmt.Errorf("invalid value %q for %s: %w", ev.value, ev.name, err)
 		}
 
-		sets = append(sets, entrySets(ev.leaf, keys, val, ev.name, EnvSource, ev.rank)...)
+		sets = append(sets, entrySets(ev.leaf, keys, val, ev.name, SourceEnv, ev.rank)...)
 	}
 
 	return sets, nil
@@ -492,12 +497,12 @@ func entryEnvVars(entries []targetEntry, fieldEnvVars map[string]string) ([]entr
 func (e *typedEntry[T]) flagEntrySets(k leafKey, flags *pflag.FlagSet) []entrySet {
 	var sets []entrySet
 	if k.flag != nil && k.flag.Changed {
-		sets = splitEntries(k.each, nil, k.value(), "--"+k.flagName, FlagSource, 0)
+		sets = splitEntries(k.each, nil, k.value(), "--"+k.flagName, SourceFlag, 0)
 	}
 
 	flags.Visit(func(f *pflag.Flag) {
 		if ef, ok := e.b.entryFlags[f]; ok && slices.Contains(k.entries, ef.leaf) {
-			sets = append(sets, entrySets(ef.leaf, ef.keys, ef.value(), "--"+f.Name, FlagSource, 0)...)
+			sets = append(sets, entrySets(ef.leaf, ef.keys, ef.value(), "--"+f.Name, SourceFlag, 0)...)
 		}
 	})
 
@@ -531,6 +536,15 @@ func entrySets(leaf *entryLeaf, keys []reflect.Value, val reflect.Value, source 
 	}
 
 	return []entrySet{{leaf: leaf, keys: keys, value: val, source: source, kind: kind, rank: rank}}
+}
+
+// replacesEntry reports whether the set writes the whole entry rather than a value inside it.
+func (s entrySet) replacesEntry() bool {
+	if s.leaf == nil || len(s.leaf.paths) != len(s.keys) {
+		return false
+	}
+
+	return len(s.leaf.paths[len(s.keys)-1]) == 0
 }
 
 // Within one source, two values for one entry are an error, as two keys for one are. Across env var prefixes the

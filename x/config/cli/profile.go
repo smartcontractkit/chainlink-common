@@ -67,7 +67,7 @@ func ProfileWithSelector[T, S any, K comparable](
 		}
 
 		return func() {
-			entry.profiles = append(entry.profiles, func(supplied map[string]sourceLayer, sources map[string]Source) error {
+			entry.profiles = append(entry.profiles, func(supplied map[string]sourceLayer, sources *sourceSet) error {
 				return applyProfile(entry, supplied, selector, scope, clone.Slowly(defaults).(S), profiles, sources)
 			})
 			help := entry.cmd.HelpFunc()
@@ -97,11 +97,15 @@ func checkProfileKeys[K comparable, S any](profiles map[K]func(*S)) error {
 
 // walkEntries calls visit with each value leaf sets inside m, named as its flag would be, such as
 // section.chains.mainnet.rpc. Keys are sorted, so the order is deterministic.
-func walkEntries(leaf *entryLeaf, name string, m reflect.Value, depth int, visit func(string, reflect.Value)) {
+func walkEntries(leaf *entryLeaf, path []string, m reflect.Value, depth int, visit func([]string, reflect.Value)) {
 	parts := strings.Split(leaf.key, "."+cliKeyPlaceholder)
-	byText := func(a, b reflect.Value) int { return strings.Compare(textOf(a), textOf(b)) }
+	byText := func(a, b reflect.Value) int { return strings.Compare(keyText(a), keyText(b)) }
 	for _, key := range slices.SortedFunc(slices.Values(m.MapKeys()), byText) {
-		inner := name + "." + textOf(key) + parts[depth+1]
+		inner := append(slices.Clone(path), keyText(key))
+		if rest := parts[depth+1]; rest != "" {
+			inner = append(inner, strings.Split(strings.TrimPrefix(rest, "."), ".")...)
+		}
+
 		v := readField(m.MapIndex(key), leaf.paths[depth])
 		if depth == len(leaf.keyTypes)-1 {
 			visit(inner, v)
@@ -146,9 +150,9 @@ func describeProfiles[T any, K comparable, S any](
 					continue
 				}
 
-				walkEntries(el, leaf.key, derefOrZero(v), 0, func(name string, v reflect.Value) {
+				walkEntries(el, fieldPath(leaf.key), derefOrZero(v), 0, func(path []string, v reflect.Value) {
 					if text, ok := displayText(v); ok {
-						_, _ = fmt.Fprintf(&out, "    %s = %s\n", name, text)
+						_, _ = fmt.Fprintf(&out, "    %s = %s\n", strings.Join(path, "."), text)
 					}
 				})
 			}
@@ -233,7 +237,7 @@ func snapshotSection[S, T any](entry *typedEntry[T], scope []string) S {
 
 func applyProfile[T any, K comparable, S any](
 	entry *typedEntry[T], supplied map[string]sourceLayer, selector leafKey, scope []string, base S, profiles map[K]func(*S),
-	sources map[string]Source,
+	sources *sourceSet,
 ) error {
 	vTarget := reflect.ValueOf(entry.dst).Elem()
 	// A section under a nil pointer that no source reached stays nil.
@@ -318,7 +322,7 @@ func applyProfile[T any, K comparable, S any](
 
 // recordProfileSources marks the values the profile changed and no source overrode.
 func recordProfileSources(
-	leaves []leafKey, selector leafKey, scope []string, defaults, built reflect.Value, sources map[string]Source, name string,
+	leaves []leafKey, selector leafKey, scope []string, defaults, built reflect.Value, sources *sourceSet, name string,
 ) {
 	for _, k := range leaves {
 		if !inScope(k, scope) || slices.Equal(k.goPath, selector.goPath) {
@@ -330,14 +334,17 @@ func recordProfileSources(
 		if len(k.entries) > 0 {
 			builtEntries := entriesByName(k, bv)
 			defaultEntries := entriesByName(k, dv)
-			for key, v := range builtEntries {
-				if old, ok := defaultEntries[key]; ok && sameValue(old, v) {
+			for key, b := range builtEntries {
+				if old, ok := defaultEntries[key]; ok && sameValue(old.value, b.value) {
 					continue
 				}
 
-				if _, set := sources[key]; !set {
-					sources[key] = Source{ProfileSource, name}
+				// A source that replaced the whole entry dropped the profile's values in it.
+				if _, set := sources.source(b.path); set || sources.replacedWithin(b.path) {
+					continue
 				}
+
+				sources.record(b.path, Source{SourceProfile, name})
 			}
 
 			continue
@@ -347,15 +354,21 @@ func recordProfileSources(
 			continue
 		}
 
-		if _, set := sources[k.key]; !set {
-			sources[k.key] = Source{ProfileSource, name}
+		if _, set := sources.source(fieldPath(k.key)); !set {
+			sources.record(fieldPath(k.key), Source{SourceProfile, name})
 		}
 	}
 }
 
+// pathValue is a value set inside a map, with the segments naming its config key.
+type pathValue struct {
+	path  []string
+	value reflect.Value
+}
+
 // entriesByName names each value leaf sets inside v, as its flag would.
-func entriesByName(leaf leafKey, v reflect.Value) map[string]reflect.Value {
-	out := map[string]reflect.Value{}
+func entriesByName(leaf leafKey, v reflect.Value) map[string]pathValue {
+	out := map[string]pathValue{}
 	if !v.IsValid() {
 		return out
 	}
@@ -365,8 +378,8 @@ func entriesByName(leaf leafKey, v reflect.Value) map[string]reflect.Value {
 			continue
 		}
 
-		walkEntries(el, leaf.key, derefOrZero(v), 0, func(name string, value reflect.Value) {
-			out[name] = value
+		walkEntries(el, fieldPath(leaf.key), derefOrZero(v), 0, func(path []string, value reflect.Value) {
+			out[pathKey(path)] = pathValue{path: path, value: value}
 		})
 	}
 

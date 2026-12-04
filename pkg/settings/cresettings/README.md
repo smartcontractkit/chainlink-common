@@ -80,6 +80,10 @@ flowchart
         GatewayHTTPActionMtlsConcurrencyLimit([GatewayHTTPActionMtlsConcurrencyLimit]):::resource
         GatewayHTTPActionOutboundConcurrencyLimit([GatewayHTTPActionOutboundConcurrencyLimit]):::resource
         GatewayHTTPActionOutboundPerNodeConcurrencyLimit([GatewayHTTPActionOutboundPerNodeConcurrencyLimit]):::resource
+        GatewayHTTPActionResponseSizeLimit{{GatewayHTTPActionResponseSizeLimit}}:::bound
+        GatewayHTTPActionCacheSizeLimit{{GatewayHTTPActionCacheSizeLimit}}:::bound
+        GatewayHTTPActionCacheEntrySizeLimit{{GatewayHTTPActionCacheEntrySizeLimit}}:::bound
+        GatewayHTTPActionCacheEntryLimit{{GatewayHTTPActionCacheEntryLimit}}:::bound
     end
 %%    TODO unused
 %%    PerOrg.ZeroBalancePruningTimeout

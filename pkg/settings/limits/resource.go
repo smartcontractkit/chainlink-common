@@ -158,6 +158,9 @@ type resourcePoolUsage[N Number] struct {
 	tenant string         // optional
 	mu     sync.Mutex
 	used   N
+	// limit is the last limit resolved with a tenant-aware context. tryWakeWaiters uses it because
+	// free has no context to resolve one with.
+	limit N
 	// queue holds waiters in FIFO order; head of slice is first to be serviced
 	queue []*waiter[N]
 	// onEnqueue is an optional callback invoked (under lock) when a waiter is added to the queue.
@@ -176,9 +179,17 @@ type resourcePoolUsage[N Number] struct {
 
 // onLimitUpdate is invoked when the configured limit changes. It attempts to
 // wake queued waiters using the new limit.
-func (u *resourcePoolUsage[N]) onLimitUpdate() {
+func (u *resourcePoolUsage[N]) onLimitUpdate(ctx context.Context) {
+	u.mu.Lock()
+	waiting := len(u.queue) > 0
+	u.mu.Unlock()
+	if !waiting {
+		return // use refreshes the limit
+	}
+	limit := u.getLimit(ctx)
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.limit = limit
 	u.tryWakeWaiters()
 }
 
@@ -216,6 +227,7 @@ func (l *resourcePoolLimiter[N]) newLimitUsage(opts ...metric.RecordOption) *res
 		// copy but replace updater
 		resourcePoolLimiter: *l}
 	u.updater = newUpdater(l.lggr, l.getLimitFn, l.subFn)
+	u.updater.onLimitUpdate = u.onLimitUpdate
 	return &u
 }
 
@@ -238,8 +250,7 @@ func (u *resourcePoolUsage[N]) free(amount N) {
 func (u *resourcePoolUsage[N]) tryWakeWaiters() {
 	for len(u.queue) > 0 {
 		head := u.queue[0]
-		limit := u.getLimit(context.Background())
-		if u.used+head.amount > limit {
+		if u.used+head.amount > u.limit {
 			// Not enough resources for the head waiter; stop here to preserve FIFO
 			break
 		}
@@ -276,6 +287,7 @@ func (u *resourcePoolUsage[N]) available(ctx context.Context) (N, error) {
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.limit = limit
 	return limit - u.used, nil
 }
 
@@ -287,6 +299,7 @@ func (u *resourcePoolUsage[N]) use(ctx context.Context, amount N, block bool) er
 
 	start := time.Now()
 	u.mu.Lock()
+	u.limit = limit
 
 	// Fast path: resources available immediately and no one else waiting
 	if len(u.queue) == 0 && u.used+amount <= limit {
@@ -377,8 +390,8 @@ func newUnscopedResourcePoolLimiter[N Number](defaultLimit N) *unscopedResourceP
 		updater: newUpdater[N](nil, func(ctx context.Context) (N, error) { return defaultLimit, nil }, nil),
 	}
 	l.resourcePoolUsage = l.newLimitUsage()
-	l.setOnLimitUpdate(func(context.Context) {
-		l.onLimitUpdate()
+	l.setOnLimitUpdate(func(ctx context.Context) {
+		l.onLimitUpdate(ctx)
 	})
 	return l
 }
@@ -504,20 +517,14 @@ func newScopedResourcePoolLimiter[N Number](scope settings.Scope, key string, de
 		updater: newUpdater[N](nil, func(ctx context.Context) (N, error) { return defaultLimit, nil }, nil),
 		scope:   scope,
 	}
-	l.setOnLimitUpdate(func(ctx context.Context) {
-		tenant := l.scope.Value(ctx)
-		if tenant == "" {
-			return
-		}
-		if usage, ok := l.used.Load(tenant); ok {
-			usage.(*resourcePoolUsage[N]).onLimitUpdate()
-		}
-	})
 	return l
 }
 
 func newScopedResourcePoolLimiterFromFactory[N Number](f Factory, limit settings.Setting[N]) (ResourcePoolLimiter[N], error) {
 	l := newScopedResourcePoolLimiter(limit.Scope, limit.Key, limit.DefaultValue)
+	if f.Logger != nil {
+		l.lggr = logger.Sugared(f.Logger).Named("ResourcePoolLimiter").With("key", limit.Key)
+	}
 
 	if f.Meter != nil {
 		if err := l.createGauges(f.Meter, limit.Unit); err != nil {

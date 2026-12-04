@@ -189,19 +189,18 @@ func (u *resourcePoolUsage[N]) onLimitUpdate(ctx context.Context) {
 	if !waiting {
 		return // use refreshes the limit
 	}
-	u.lockWithLimit(ctx)
-	defer u.mu.Unlock()
+	defer u.lockWithLimit(ctx)()
 	u.tryWakeWaiters()
 }
 
-// lockWithLimit resolves and caches the limit, and returns it with u.mu held.
-func (u *resourcePoolUsage[N]) lockWithLimit(ctx context.Context) N {
+// lockWithLimit resolves and caches u.limit, and locks u.mu. Call the returned func to unlock.
+func (u *resourcePoolUsage[N]) lockWithLimit(ctx context.Context) (unlock func()) {
 	u.limitMu.Lock()
 	defer u.limitMu.Unlock()
 	limit := u.getLimit(ctx)
 	u.mu.Lock()
 	u.limit = limit
-	return limit
+	return u.mu.Unlock
 }
 
 func (l *resourcePoolLimiter[N]) newLimitUsage(opts ...metric.RecordOption) *resourcePoolUsage[N] {
@@ -290,15 +289,15 @@ func (u *resourcePoolUsage[N]) get(ctx context.Context) (N, error) {
 }
 
 func (u *resourcePoolUsage[N]) available(ctx context.Context) (N, error) {
-	limit := u.lockWithLimit(ctx)
-	defer u.mu.Unlock()
-	u.recordLimit(ctx, limit)
-	return limit - u.used, nil
+	defer u.lockWithLimit(ctx)()
+	u.recordLimit(ctx, u.limit)
+	return u.limit - u.used, nil
 }
 
 func (u *resourcePoolUsage[N]) use(ctx context.Context, amount N, block bool) error {
 	start := time.Now()
-	limit := u.lockWithLimit(ctx)
+	unlock := u.lockWithLimit(ctx)
+	limit := u.limit
 	u.recordLimit(ctx, limit)
 
 	// Fast path: resources available immediately and no one else waiting
@@ -307,7 +306,7 @@ func (u *resourcePoolUsage[N]) use(ctx context.Context, amount N, block bool) er
 		u.recordUsage(ctx, u.used)
 		u.recordAmount(ctx, amount)
 		u.recordBlockTime(ctx, time.Since(start).Seconds())
-		u.mu.Unlock()
+		unlock()
 		return nil
 	}
 
@@ -315,7 +314,7 @@ func (u *resourcePoolUsage[N]) use(ctx context.Context, amount N, block bool) er
 	if !block {
 		u.recordDenied(ctx, amount)
 		err := u.newErrorLimitReached(limit, amount)
-		u.mu.Unlock()
+		unlock()
 		return err
 	}
 
@@ -328,7 +327,7 @@ func (u *resourcePoolUsage[N]) use(ctx context.Context, amount N, block bool) er
 	if u.onEnqueue != nil {
 		u.onEnqueue()
 	}
-	u.mu.Unlock()
+	unlock()
 
 	// Wait for our turn or context cancellation
 	select {

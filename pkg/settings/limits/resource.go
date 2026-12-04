@@ -156,8 +156,11 @@ type resourcePoolUsage[N Number] struct {
 	resourcePoolLimiter[N]
 	scope  settings.Scope // optional
 	tenant string         // optional
-	mu     sync.Mutex
-	used   N
+	// limitMu serializes resolving limit with caching it, so an older lookup never overwrites a newer one.
+	// Lock order: limitMu, then mu.
+	limitMu sync.Mutex
+	mu      sync.Mutex
+	used    N
 	// limit is the last limit resolved with a tenant-aware context. tryWakeWaiters uses it because
 	// free has no context to resolve one with.
 	limit N
@@ -186,11 +189,19 @@ func (u *resourcePoolUsage[N]) onLimitUpdate(ctx context.Context) {
 	if !waiting {
 		return // use refreshes the limit
 	}
+	u.lockWithLimit(ctx)
+	defer u.mu.Unlock()
+	u.tryWakeWaiters()
+}
+
+// lockWithLimit resolves and caches the limit, and returns it with u.mu held.
+func (u *resourcePoolUsage[N]) lockWithLimit(ctx context.Context) N {
+	u.limitMu.Lock()
+	defer u.limitMu.Unlock()
 	limit := u.getLimit(ctx)
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	u.limit = limit
-	u.tryWakeWaiters()
+	return limit
 }
 
 func (l *resourcePoolLimiter[N]) newLimitUsage(opts ...metric.RecordOption) *resourcePoolUsage[N] {
@@ -279,27 +290,16 @@ func (u *resourcePoolUsage[N]) get(ctx context.Context) (N, error) {
 }
 
 func (u *resourcePoolUsage[N]) available(ctx context.Context) (N, error) {
-	limit, err := u.get(ctx)
-	if err != nil {
-		var zero N
-		return zero, err
-	}
-
-	u.mu.Lock()
+	limit := u.lockWithLimit(ctx)
 	defer u.mu.Unlock()
-	u.limit = limit
+	u.recordLimit(ctx, limit)
 	return limit - u.used, nil
 }
 
 func (u *resourcePoolUsage[N]) use(ctx context.Context, amount N, block bool) error {
-	limit, err := u.get(ctx)
-	if err != nil {
-		return err
-	}
-
 	start := time.Now()
-	u.mu.Lock()
-	u.limit = limit
+	limit := u.lockWithLimit(ctx)
+	u.recordLimit(ctx, limit)
 
 	// Fast path: resources available immediately and no one else waiting
 	if len(u.queue) == 0 && u.used+amount <= limit {

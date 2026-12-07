@@ -2386,12 +2386,8 @@ func collectResourceMetrics(t *testing.T, reader *sdkmetric.ManualReader) metric
 
 func mustMetric(t *testing.T, rm metricdata.ResourceMetrics, name string) metricdata.Metrics {
 	t.Helper()
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			if m.Name == name {
-				return m
-			}
-		}
+	if m, found := findMetric(rm, name); found {
+		return m
 	}
 	t.Fatalf("metric %q not found", name)
 	return metricdata.Metrics{}

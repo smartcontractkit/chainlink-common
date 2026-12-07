@@ -2,6 +2,7 @@ package otelhealth
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -20,7 +21,22 @@ func NewChecker(ver, sha string, meter metric.Meter) (*services.HealthChecker, e
 
 func ConfigureHooks(orig services.HealthCheckerConfig, meter metric.Meter) (services.HealthCheckerConfig, error) {
 	cfg := orig // copy
-	healthStatus, err := meter.Int64Gauge("health", metric.WithDescription("Health status by service"))
+	// The gauge is observable, and it reports the registered services only. A synchronous gauge
+	// cannot drop a series: it would report the last status of an unregistered service until the
+	// process stops.
+	var (
+		statusMu sync.RWMutex
+		status   = map[string]int64{}
+	)
+	_, err := meter.Int64ObservableGauge("health", metric.WithDescription("Health status by service"),
+		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
+			statusMu.RLock()
+			defer statusMu.RUnlock()
+			for name, value := range status {
+				o.Observe(value, metric.WithAttributes(attribute.String("service_id", name)))
+			}
+			return nil
+		}))
 	if err != nil {
 		return services.HealthCheckerConfig{}, err
 	}
@@ -48,7 +64,17 @@ func ConfigureHooks(orig services.HealthCheckerConfig, meter metric.Meter) (serv
 		if orig.SetStatus != nil {
 			orig.SetStatus(ctx, name, value)
 		}
-		healthStatus.Record(ctx, int64(value), metric.WithAttributes(attribute.String("service_id", name)))
+		statusMu.Lock()
+		status[name] = int64(value)
+		statusMu.Unlock()
+	}
+	cfg.Delete = func(ctx context.Context, name string) {
+		if orig.Delete != nil {
+			orig.Delete(ctx, name)
+		}
+		statusMu.Lock()
+		delete(status, name)
+		statusMu.Unlock()
 	}
 	return cfg, nil
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -187,7 +188,7 @@ func (b *Binder) commandConfig(c *cobra.Command) (commandConfig, error) {
 	claimed := map[string]string{}
 	for _, e := range cc.entries {
 		for _, k := range e.keys() {
-			if err := cc.keys.Add(k.fileKey, k.fileType, k.tag, lang); err != nil {
+			if err := cc.keys.Add(k.fileKey, k.fileType, k.field, lang); err != nil {
 				return commandConfig{}, fmt.Errorf("%s: %w", e.command().Name(), err)
 			}
 
@@ -361,15 +362,15 @@ func (b *Binder) loadConfigFiles(cmd *cobra.Command, cc commandConfig) (reflect.
 	lang := b.opts.Markup
 	fileValuesType := cc.keys.FileValuesType(lang)
 	merged := reflect.New(fileValuesType).Elem()
-	layer := func(data []byte, errName, sourceName string, kind SourceKind) error {
+	layer := func(ext string, data []byte, errName, sourceName string, kind SourceKind) error {
 		v := reflect.New(fileValuesType)
-		if err := lang.Unmarshal(data, v.Interface()); err != nil {
+		if err := lang.Unmarshal(ext, data, v.Interface()); err != nil {
 			return fmt.Errorf("invalid %s: %w", errName, err)
 		}
 
 		cc.keys.Overlay(merged, v.Elem(), lang)
 		var doc map[string]any
-		if err := lang.Unmarshal(data, &doc); err != nil {
+		if err := lang.Unmarshal(ext, data, &doc); err != nil {
 			return fmt.Errorf("invalid %s: %w", errName, err)
 		}
 
@@ -382,7 +383,8 @@ func (b *Binder) loadConfigFiles(cmd *cobra.Command, cc commandConfig) (reflect.
 	}
 
 	if len(b.opts.BaseConfig) > 0 {
-		if err := layer(b.opts.BaseConfig, "Options.BaseConfig", "Options.BaseConfig", SourceBaseConfig); err != nil {
+		ext := strings.TrimPrefix(b.opts.BaseConfigExtension, ".")
+		if err := layer(ext, b.opts.BaseConfig, "Options.BaseConfig", "Options.BaseConfig", SourceBaseConfig); err != nil {
 			return reflect.Value{}, err
 		}
 	}
@@ -401,12 +403,14 @@ func (b *Binder) loadConfigFiles(cmd *cobra.Command, cc commandConfig) (reflect.
 	paths = slices.DeleteFunc(paths, func(p string) bool { return p == "" })
 	named := len(paths) > 0
 	if !named {
-		defaultPath := b.opts.DefaultConfigPath
-		if defaultPath == "" {
-			defaultPath = defaultConfigName + "." + lang.Extension()
+		if b.opts.DefaultConfigPath != "" {
+			paths = []string{b.opts.DefaultConfigPath}
+		} else {
+			// Extensions are by priority, lowest first here so the highest layers last and wins.
+			for _, ext := range slices.Backward(lang.Extensions()) {
+				paths = append(paths, defaultConfigName+"."+ext)
+			}
 		}
-
-		paths = []string{defaultPath}
 	}
 
 	for _, path := range paths {
@@ -419,7 +423,8 @@ func (b *Binder) loadConfigFiles(cmd *cobra.Command, cc commandConfig) (reflect.
 			return reflect.Value{}, fmt.Errorf("failed to read config file %q: %w", path, err)
 		}
 
-		if err = layer(data, fmt.Sprintf("config file %q", path), path, SourceFile); err != nil {
+		ext := strings.TrimPrefix(filepath.Ext(path), ".")
+		if err = layer(ext, data, fmt.Sprintf("config file %q", path), path, SourceFile); err != nil {
 			return reflect.Value{}, err
 		}
 	}

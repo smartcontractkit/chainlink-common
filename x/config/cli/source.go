@@ -145,7 +145,7 @@ func (e *typedEntry[T]) addDocumentSources(s *documentSources, doc map[string]an
 			return
 		}
 
-		path = []string{kebab(e.ns)}
+		path = []string{decode.Kebab(e.ns)}
 	}
 
 	s.structValue(t, doc, path, []reflect.Type{t})
@@ -154,7 +154,12 @@ func (e *typedEntry[T]) addDocumentSources(s *documentSources, doc map[string]an
 // Mirrors walkField's reading of a struct, so a source names the same keys the binder binds.
 func (s *documentSources) structValue(t reflect.Type, doc map[string]any, path []string, ancestors []reflect.Type) {
 	for f := range t.Fields() {
-		key, read := s.lang.Key(f)
+		key, read, err := s.lang.Key(f)
+		// Register already rejected a language disagreement, so an error here can't happen.
+		if err != nil {
+			continue
+		}
+
 		// The markup's decoder never reads it, so the binder doesn't bind it either.
 		if !read || (!f.IsExported() && key != "") {
 			continue
@@ -180,7 +185,7 @@ func (s *documentSources) structValue(t reflect.Type, doc map[string]any, path [
 			continue
 		}
 
-		childPath := append(slices.Clone(path), kebab(key))
+		childPath := append(slices.Clone(path), decode.Kebab(key))
 		if decode.IsDiscard(f.Type) {
 			continue
 		}

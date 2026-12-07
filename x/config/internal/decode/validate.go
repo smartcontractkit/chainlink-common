@@ -19,8 +19,11 @@ const flattenedMarker = "\x00"
 func NewValidator(lang Markup) *validator.Validate {
 	v := validator.New()
 	v.RegisterTagNameFunc(func(f reflect.StructField) string {
-		key, read := lang.Key(f)
+		key, read, err := lang.Key(f)
 		switch {
+		case err != nil:
+			// Walking every field reports a Multi's disagreement before validation runs.
+			return f.Name
 		case !read:
 			return f.Name
 		case key == "":
@@ -44,7 +47,7 @@ func RuleError(lang Markup, namespace string, root reflect.Type, fe validator.Fi
 		siblings := parentType(root, fe.StructNamespace())
 		for i, p := range params {
 			if f, ok := siblings.FieldByName(p); ok {
-				if key, _ := lang.Key(f); key != "" {
+				if key, _, err := lang.Key(f); err == nil && key != "" {
 					params[i] = configKey(namespace, parent+"."+key)
 				}
 			}

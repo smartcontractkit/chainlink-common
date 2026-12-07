@@ -22,11 +22,11 @@ func New() markup.Markup { return tomlMarkup{} }
 // tomlMarkup implements [markup.Markup].
 type tomlMarkup struct{}
 
-// Extension implements [markup.Markup.Extension].
-func (tomlMarkup) Extension() string { return "toml" }
+// Extensions implements [markup.Markup.Extensions].
+func (tomlMarkup) Extensions() []string { return []string{"toml"} }
 
 // Unmarshal implements [markup.Markup.Unmarshal].
-func (tomlMarkup) Unmarshal(data []byte, v any) error {
+func (tomlMarkup) Unmarshal(_ string, data []byte, v any) error {
 	// Strict, so a typo can't silently leave a default.
 	err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(v)
 	if strict, ok := errors.AsType[*toml.StrictMissingError](err); ok {
@@ -54,30 +54,35 @@ func (tomlMarkup) Unmarshal(data []byte, v any) error {
 func (tomlMarkup) Marshal(v any) ([]byte, error) { return toml.Marshal(v) }
 
 // Key implements [markup.Markup.Key].
-func (tomlMarkup) Key(f reflect.StructField) (string, bool) {
+func (tomlMarkup) Key(f reflect.StructField) (string, bool, error) {
 	tag := f.Tag.Get("toml")
 	key, _, _ := strings.Cut(tag, ",")
 	switch t := f.Type; {
 	case tag == "-":
-		return "", false
+		return "", false, nil
 	case f.Anonymous && key == "":
 		if t.Kind() == reflect.Pointer {
 			t = t.Elem()
 		}
-		return "", t.Kind() == reflect.Struct
+		return "", t.Kind() == reflect.Struct, nil
 	case f.Anonymous:
-		return key, true
+		return key, true, nil
 	case !f.IsExported():
-		return "", false
+		return "", false, nil
 	case key == "":
-		return f.Name, true
+		return f.Name, true, nil
 	default:
-		return key, true
+		return key, true, nil
 	}
 }
 
 // RenameTag implements [markup.Markup.RenameTag].
-func (tomlMarkup) RenameTag(key string, _ reflect.StructTag) reflect.StructTag {
+func (tomlMarkup) RenameTag(f reflect.StructField) reflect.StructTag {
+	key, _, _ := strings.Cut(f.Tag.Get("toml"), ",")
+	if key == "" {
+		key = f.Name
+	}
+
 	// go-toml's tag options only change how it encodes.
 	// A bare "-" tag drops the field.
 	if key == "-" {

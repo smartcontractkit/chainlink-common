@@ -1,6 +1,7 @@
 package aptos
 
 import (
+	"github.com/smartcontractkit/chainlink-common/pkg/chainreader"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 )
 
@@ -66,14 +67,9 @@ type ContractReaderEvent struct {
 	EventFilterRenames map[string]string
 }
 
-type RenamedField struct {
-	// The new field name (optional). This does not need to be provided if this field does not need
-	// to be renamed.
-	NewName string
-
-	// Rename sub-fields. This assumes that the event field value is a struct or a map with string keys.
-	SubFieldRenames map[string]RenamedField
-}
+// RenamedField is an alias of the chain-agnostic [chainreader.RenamedField].
+// New code outside of Aptos-specific configuration should use [chainreader.RenamedField] directly.
+type RenamedField = chainreader.RenamedField
 
 type SequenceWithMetadata struct {
 	Sequence  types.Sequence

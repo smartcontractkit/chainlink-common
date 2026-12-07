@@ -1,16 +1,14 @@
 package cli
 
 import (
-	"encoding"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 
-	"github.com/iancoleman/strcase"
-
 	"github.com/smartcontractkit/chainlink-common/x/config/commentparsing"
+	"github.com/smartcontractkit/chainlink-common/x/config/internal/decode"
 )
 
 type fieldMeta struct {
@@ -25,14 +23,6 @@ type fieldMeta struct {
 	inOptional bool
 }
 
-// A flag or env var carries only text. An interface can't be parsed into, since there's no concrete type to make.
-func readsText(t reflect.Type) bool {
-	return t.Kind() != reflect.Interface &&
-		(t.Implements(textUnmarshaler) || reflect.PointerTo(t).Implements(textUnmarshaler))
-}
-
-var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
-
 func canText(t reflect.Type) bool {
 	t = commentparsing.DerefType(t)
 	switch t.Kind() {
@@ -42,9 +32,9 @@ func canText(t reflect.Type) bool {
 		reflect.Float32, reflect.Float64:
 		return true
 	case reflect.Slice:
-		return t.Elem().Kind() == reflect.Uint8 || readsText(t)
+		return t.Elem().Kind() == reflect.Uint8 || decode.ReadsText(t)
 	default:
-		return readsText(t)
+		return decode.ReadsText(t)
 	}
 }
 
@@ -64,7 +54,7 @@ func bindStruct[T any](entry *typedEntry[T]) error {
 
 	scope := walkScope{ancestors: []reflect.Type{v.Type()}}
 	if ns := entry.ns; ns != "" {
-		scope.key, scope.fileKey = strcase.ToKebab(ns), []string{ns}
+		scope.key, scope.fileKey = decode.Kebab(ns), []string{ns}
 	}
 
 	return entry.walk(v, scope)
@@ -93,7 +83,11 @@ func (e *typedEntry[T]) walk(v reflect.Value, scope walkScope) error {
 
 func (e *typedEntry[T]) walkField(v reflect.Value, i int, scope walkScope) error {
 	field := v.Type().Field(i)
-	key, ok := e.b.opts.Markup.Key(field)
+	key, ok, err := e.b.opts.Markup.Key(field)
+	if err != nil {
+		return err
+	}
+
 	// The markup's decoder never reads it, so no flag or env var may either.
 	if !ok {
 		return nil
@@ -147,7 +141,7 @@ func (s walkScope) child(field reflect.StructField, key string) walkScope {
 	next.goPath = append(slices.Clone(s.goPath), field.Name)
 	if key != "" {
 		// Kebab case, so a rename reads as if it were the name.
-		next.key = strings.TrimPrefix(s.key+"."+strcase.ToKebab(key), ".")
+		next.key = strings.TrimPrefix(s.key+"."+decode.Kebab(key), ".")
 		next.fileKey = append(slices.Clone(s.fileKey), key)
 	}
 
@@ -170,6 +164,6 @@ func derefOrZero(f reflect.Value) reflect.Value {
 // A struct already being walked is a leaf, callers are expected to have dereferenced the field already.
 func (e *typedEntry[T]) isLeaf(field reflect.StructField, elem reflect.Value, scope walkScope) bool {
 	lang := e.b.opts.Markup
-	return elem.Kind() != reflect.Struct || lang.IsLeaf(field.Type) || lang.IsLeaf(elem.Type()) ||
-		slices.Contains(scope.ancestors, elem.Type())
+	return decode.IsDiscard(field.Type) || elem.Kind() != reflect.Struct || lang.IsLeaf(field.Type) ||
+		lang.IsLeaf(elem.Type()) || slices.Contains(scope.ancestors, elem.Type())
 }

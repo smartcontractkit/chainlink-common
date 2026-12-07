@@ -25,11 +25,11 @@ func New() markup.Markup { return yamlMarkup{} }
 // yamlMarkup implements [markup.Markup].
 type yamlMarkup struct{}
 
-// Extension implements [markup.Markup.Extension].
-func (yamlMarkup) Extension() string { return "yaml" }
+// Extensions implements [markup.Markup.Extensions].
+func (yamlMarkup) Extensions() []string { return []string{"yaml", "yml", "json"} }
 
 // Unmarshal implements [markup.Markup.Unmarshal].
-func (yamlMarkup) Unmarshal(data []byte, v any) error {
+func (yamlMarkup) Unmarshal(_ string, data []byte, v any) error {
 	// The library decodes into &v, so it would fill nothing and report no error.
 	if rv := reflect.ValueOf(v); rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return fmt.Errorf("decoding can only be performed into a non-nil pointer, not %T", v)
@@ -43,7 +43,7 @@ func (yamlMarkup) Unmarshal(data []byte, v any) error {
 func (yamlMarkup) Marshal(v any) ([]byte, error) { return yaml.Marshal(v) }
 
 // Key implements [markup.Markup.Key].
-func (yamlMarkup) Key(f reflect.StructField) (string, bool) {
+func (yamlMarkup) Key(f reflect.StructField) (string, bool, error) {
 	tag := f.Tag.Get("json")
 	key, _, _ := strings.Cut(tag, ",")
 	if !validKey(key) {
@@ -57,16 +57,16 @@ func (yamlMarkup) Key(f reflect.StructField) (string, bool) {
 
 	switch {
 	case tag == "-":
-		return "", false
+		return "", false, nil
 	// encoding/json reads an embedded struct even if it's unexported, as it may have exported fields.
 	case f.Anonymous && t.Kind() == reflect.Struct:
-		return key, true
+		return key, true, nil
 	case !f.IsExported():
-		return "", false
+		return "", false, nil
 	case key == "":
-		return f.Name, true
+		return f.Name, true, nil
 	default:
-		return key, true
+		return key, true, nil
 	}
 }
 
@@ -77,9 +77,19 @@ func validKey(key string) bool {
 }
 
 // RenameTag implements [markup.Markup.RenameTag].
-func (yamlMarkup) RenameTag(key string, tag reflect.StructTag) reflect.StructTag {
+func (yamlMarkup) RenameTag(f reflect.StructField) reflect.StructTag {
+	tag := f.Tag.Get("json")
+	key, opts, _ := strings.Cut(tag, ",")
+	if !validKey(key) {
+		key = ""
+	}
+
+	if key == "" {
+		key = f.Name
+	}
+
 	// ",string" is the one option that changes how encoding/json decodes a value.
-	if _, opts, _ := strings.Cut(tag.Get("json"), ","); slices.Contains(strings.Split(opts, ","), "string") {
+	if slices.Contains(strings.Split(opts, ","), "string") {
 		key += ",string"
 	} else if key == "-" {
 		// A bare "-" tag drops the field.

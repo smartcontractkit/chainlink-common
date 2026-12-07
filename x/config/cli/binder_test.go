@@ -228,12 +228,54 @@ func TestConfigFileReadsAValueAsItsFieldDoes(t *testing.T) {
 func TestDefaultConfigPath(t *testing.T) {
 	t.Run("config.<extension> in the working directory when unset", func(t *testing.T) {
 		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "config."+testOptions.Markup.Extension()), []byte("Value = 'v'\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config."+testOptions.Markup.Extensions()[0]), []byte("Value = 'v'\n"), 0o600))
 		t.Chdir(dir)
 
 		var c BasicConfig
 		require.NoError(t, run(t, &c, testOptions))
 		assert.Equal(t, "v", c.Value)
+	})
+
+	t.Run("config.<extension> for each extension of a multi markup", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("Value: v\n"), 0o600))
+		t.Chdir(dir)
+
+		opts := testOptions
+		var err error
+		opts.Markup, err = markup.NewMulti(tomlmarkup.New(), yamlmarkup.New())
+		require.NoError(t, err)
+
+		var c BasicConfig
+		require.NoError(t, run(t, &c, opts))
+		assert.Equal(t, "v", c.Value)
+	})
+
+	t.Run("every existing default file is layered, first language highest", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("Value = 'toml'\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("Value: yaml\n"), 0o600))
+		t.Chdir(dir)
+
+		for _, tc := range []struct {
+			name    string
+			langs   []markup.Markup
+			highest string
+		}{
+			{"toml first", []markup.Markup{tomlmarkup.New(), yamlmarkup.New()}, "toml"},
+			{"yaml first", []markup.Markup{yamlmarkup.New(), tomlmarkup.New()}, "yaml"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				opts := testOptions
+				var err error
+				opts.Markup, err = markup.NewMulti(tc.langs...)
+				require.NoError(t, err)
+
+				var c BasicConfig
+				require.NoError(t, run(t, &c, opts))
+				assert.Equal(t, tc.highest, c.Value)
+			})
+		}
 	})
 
 	opts := testOptions
@@ -380,6 +422,20 @@ func TestKeyNames(t *testing.T) {
 	t.Run("a named embedded pointer keeps its section", func(t *testing.T) {
 		decodesTo(t, embedsNamedPointer{&BasicConfig{"p"}}, "--aws.value", "p")
 	})
+}
+
+func TestAcronymInEnvVarName(t *testing.T) {
+	type ocrConfig struct{ OnchainKeyBundleIDs string }
+
+	var got ocrConfig
+	root := newRoot(t)
+	b, err := New(Options{Markup: testOptions.Markup, Prefixes: []string{"CL"}})
+	require.NoError(t, err)
+	require.NoError(t, b.RegisterInNamespace(root, "OCR", &got))
+
+	t.Setenv("CL_OCR_ONCHAIN_KEY_BUNDLE_IDS", "x")
+	require.NoError(t, root.Execute())
+	assert.Equal(t, "x", got.OnchainKeyBundleIDs)
 }
 
 func decodesTo[T any](t *testing.T, want T, args ...string) {
@@ -541,17 +597,17 @@ func TestNumericFlagsAreSized(t *testing.T) {
 
 	for _, tc := range []struct{ flag, limit, past string }{
 		{"int", "9223372036854775807", "9223372036854775808"},
-		{"int-8", "-128", "-129"},
-		{"int-16", "32767", "32768"},
-		{"int-32", "-2147483648", "-2147483649"},
-		{"int-64", "9223372036854775807", "9223372036854775808"},
+		{"int8", "-128", "-129"},
+		{"int16", "32767", "32768"},
+		{"int32", "-2147483648", "-2147483649"},
+		{"int64", "9223372036854775807", "9223372036854775808"},
 		{"uint", "18446744073709551615", "18446744073709551616"},
-		{"uint-8", "255", "256"},
-		{"uint-16", "65535", "65536"},
-		{"uint-32", "4294967295", "4294967296"},
-		{"uint-64", "18446744073709551615", "18446744073709551616"},
-		{"float-32", "3.4e38", "3.5e38"},
-		{"float-64", "1.7e308", "1.8e308"},
+		{"uint8", "255", "256"},
+		{"uint16", "65535", "65536"},
+		{"uint32", "4294967295", "4294967296"},
+		{"uint64", "18446744073709551615", "18446744073709551616"},
+		{"float32", "3.4e38", "3.5e38"},
+		{"float64", "1.7e308", "1.8e308"},
 	} {
 		t.Run(tc.flag, func(t *testing.T) {
 			require.NoError(t, run(t, &hasEveryNumber{}, testOptions, "--"+tc.flag, tc.limit))
@@ -869,6 +925,20 @@ func TestAMapReadWholeIsReplacedNotMerged(t *testing.T) {
 }
 
 type recursiveUintMap map[uint32]*recursiveUintMap
+
+func TestDiscardDeprecatedSection(t *testing.T) {
+	type hasDiscard struct {
+		Deprecated markup.Discard
+		Keep       string
+	}
+
+	var c hasDiscard
+	t.Setenv("TEST_DEPRECATED", "ignored")
+	file := "Keep = 'kept'\n[Deprecated]\nURL = 'https://user:pass@example.com/secret'\n[Deprecated.Nested]\nToken = 'hunter2'\n"
+	require.NoError(t, run(t, &c, testOptions, "--config", writeConfig(t, file)))
+	assert.Equal(t, hasDiscard{Keep: "kept"}, c)
+	assert.Nil(t, flagsOf(t, &hasDiscard{}, testOptions).Lookup("deprecated"))
+}
 
 func TestRecursiveConfigFileOnlyType(t *testing.T) {
 	type hasRecursiveMap struct {

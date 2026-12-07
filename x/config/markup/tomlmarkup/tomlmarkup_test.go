@@ -14,15 +14,15 @@ func TestMarkup(t *testing.T) {
 	markuptests.Run(t, New())
 }
 
-func TestExtension(t *testing.T) {
-	assert.Equal(t, "toml", New().Extension())
+func TestExtensions(t *testing.T) {
+	assert.Equal(t, []string{"toml"}, New().Extensions())
 }
 
 func TestUnmarshal(t *testing.T) {
 	var doc struct{ Port int }
-	require.EqualError(t, New().Unmarshal([]byte("a = 1\nb = 2\n"), &doc), "unknown configuration key(s): line 1: a, line 2: b")
-	require.EqualError(t, New().Unmarshal([]byte("Port = 'x'\n"), &doc), "line 1: cannot decode TOML string into int")
-	require.EqualError(t, New().Unmarshal(nil, doc), "toml: decoding can only be performed into a pointer, not struct")
+	require.EqualError(t, New().Unmarshal("", []byte("a = 1\nb = 2\n"), &doc), "unknown configuration key(s): line 1: a, line 2: b")
+	require.EqualError(t, New().Unmarshal("", []byte("Port = 'x'\n"), &doc), "line 1: cannot decode TOML string into int")
+	require.EqualError(t, New().Unmarshal("", nil, doc), "toml: decoding can only be performed into a pointer, not struct")
 }
 
 func TestMarshal(t *testing.T) {
@@ -50,15 +50,17 @@ func TestKey(t *testing.T) {
 		{reflect.StructField{Name: "V", Type: str}, "V", true},
 		{reflect.StructField{Name: "V", Type: str, Tag: `toml:"k"`}, "k", true},
 	} {
-		key, ok := New().Key(tc.field)
+		key, ok, err := New().Key(tc.field)
+		require.NoError(t, err, tc.field)
 		assert.Equal(t, tc.key, key, tc.field)
 		assert.Equal(t, tc.ok, ok, tc.field)
 	}
 }
 
 func TestRenameTag(t *testing.T) {
-	assert.Equal(t, reflect.StructTag(`toml:"k"`), New().RenameTag("k", `toml:"x,multiline"`))
-	assert.Equal(t, reflect.StructTag(`toml:"-,"`), New().RenameTag("-", ""))
+	assert.Equal(t, reflect.StructTag(`toml:"x"`), New().RenameTag(reflect.StructField{Name: "V", Tag: `toml:"x,multiline"`}))
+	assert.Equal(t, reflect.StructTag(`toml:"V"`), New().RenameTag(reflect.StructField{Name: "V"}))
+	assert.Equal(t, reflect.StructTag(`toml:"-,"`), New().RenameTag(reflect.StructField{Name: "V", Tag: `toml:"-"`}))
 }
 
 func TestIsLeaf(t *testing.T) {

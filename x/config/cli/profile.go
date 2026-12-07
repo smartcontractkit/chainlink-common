@@ -10,6 +10,8 @@ import (
 
 	"github.com/huandu/go-clone"
 	"github.com/spf13/cobra"
+
+	"github.com/smartcontractkit/chainlink-common/x/config/internal/decode"
 )
 
 // Profile builds the registered struct with the function its key's value picks. The key must be a top-level field of
@@ -65,8 +67,8 @@ func ProfileWithSelector[T, S any, K comparable](
 		}
 
 		return func() {
-			entry.profiles = append(entry.profiles, func(supplied map[string]sourceLayer) error {
-				return applyProfile(entry, supplied, selector, scope, clone.Slowly(defaults).(S), profiles)
+			entry.profiles = append(entry.profiles, func(supplied map[string]sourceLayer, sources *sourceSet) error {
+				return applyProfile(entry, supplied, selector, scope, clone.Slowly(defaults).(S), profiles, sources)
 			})
 			help := entry.cmd.HelpFunc()
 			entry.cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
@@ -95,11 +97,15 @@ func checkProfileKeys[K comparable, S any](profiles map[K]func(*S)) error {
 
 // walkEntries calls visit with each value leaf sets inside m, named as its flag would be, such as
 // section.chains.mainnet.rpc. Keys are sorted, so the order is deterministic.
-func walkEntries(leaf *entryLeaf, name string, m reflect.Value, depth int, visit func(string, reflect.Value)) {
+func walkEntries(leaf *entryLeaf, path []string, m reflect.Value, depth int, visit func([]string, reflect.Value)) {
 	parts := strings.Split(leaf.key, "."+cliKeyPlaceholder)
-	byText := func(a, b reflect.Value) int { return strings.Compare(textOf(a), textOf(b)) }
+	byText := func(a, b reflect.Value) int { return strings.Compare(keyText(a), keyText(b)) }
 	for _, key := range slices.SortedFunc(slices.Values(m.MapKeys()), byText) {
-		inner := name + "." + textOf(key) + parts[depth+1]
+		inner := append(slices.Clone(path), keyText(key))
+		if rest := parts[depth+1]; rest != "" {
+			inner = append(inner, strings.Split(strings.TrimPrefix(rest, "."), ".")...)
+		}
+
 		v := readField(m.MapIndex(key), leaf.paths[depth])
 		if depth == len(leaf.keyTypes)-1 {
 			visit(inner, v)
@@ -120,7 +126,7 @@ func describeProfiles[T any, K comparable, S any](
 		// A fresh copy each time, so one profile's changes don't carry into the next.
 		built := clone.Slowly(defaults).(S)
 		vBuilt := reflect.ValueOf(&built).Elem()
-		allocateField(vBuilt, selector.goPath[len(scope):]).Set(reflect.ValueOf(k))
+		decode.AllocateField(vBuilt, selector.goPath[len(scope):]).Set(reflect.ValueOf(k))
 		profiles[k](&built)
 
 		for _, leaf := range entry.leaves {
@@ -144,9 +150,9 @@ func describeProfiles[T any, K comparable, S any](
 					continue
 				}
 
-				walkEntries(el, leaf.key, derefOrZero(v), 0, func(name string, v reflect.Value) {
+				walkEntries(el, fieldPath(leaf.key), derefOrZero(v), 0, func(path []string, v reflect.Value) {
 					if text, ok := displayText(v); ok {
-						_, _ = fmt.Fprintf(&out, "    %s = %s\n", name, text)
+						_, _ = fmt.Fprintf(&out, "    %s = %s\n", strings.Join(path, "."), text)
 					}
 				})
 			}
@@ -163,11 +169,11 @@ func locateProfile[T, S any, K comparable](
 	scratch := new(T)
 	v := reflect.ValueOf(scratch).Elem()
 	for _, k := range entry.leaves {
-		allocateField(v, k.goPath)
+		decode.AllocateField(v, k.goPath)
 	}
 
 	sType, kType := reflect.TypeFor[S](), reflect.TypeFor[K]()
-	if holdsIdentityKind(kType) {
+	if decode.HoldsIdentityKind(kType) {
 		return leafKey{}, fmt.Errorf("profile key type %s compares by identity, so no value a source sets would match a profile", kType)
 	}
 
@@ -231,6 +237,7 @@ func snapshotSection[S, T any](entry *typedEntry[T], scope []string) S {
 
 func applyProfile[T any, K comparable, S any](
 	entry *typedEntry[T], supplied map[string]sourceLayer, selector leafKey, scope []string, base S, profiles map[K]func(*S),
+	sources *sourceSet,
 ) error {
 	vTarget := reflect.ValueOf(entry.dst).Elem()
 	// A section under a nil pointer that no source reached stays nil.
@@ -239,6 +246,7 @@ func applyProfile[T any, K comparable, S any](
 		return nil
 	}
 
+	defaults := clone.Slowly(base).(S)
 	vBase := reflect.ValueOf(&base).Elem()
 	keyPath := selector.goPath[len(scope):]
 	// Prevent an earlier Execute from impacting the target.
@@ -249,14 +257,18 @@ func applyProfile[T any, K comparable, S any](
 
 	// A key under a nil section picks no profile, but the sources still apply.
 	var key *K
+	applied := false
 	if selected.IsValid() {
 		k := selected.Interface().(K)
 		key = &k
-		allocateField(vBase, keyPath).Set(reflect.ValueOf(k))
+		decode.AllocateField(vBase, keyPath).Set(reflect.ValueOf(k))
 		if build, exists := profiles[k]; exists {
 			build(&base)
+			applied = true
 		}
 	}
+
+	built := clone.Slowly(base).(S)
 
 	for _, k := range entry.leaves {
 		layer, set := supplied[k.key]
@@ -269,7 +281,7 @@ func applyProfile[T any, K comparable, S any](
 			continue
 		}
 
-		dst := allocateField(vBase, k.goPath[len(scope):])
+		dst := decode.AllocateField(vBase, k.goPath[len(scope):])
 		if !dst.IsValid() {
 			continue
 		}
@@ -296,11 +308,90 @@ func applyProfile[T any, K comparable, S any](
 	}
 
 	if key != nil {
-		allocateField(vBase, keyPath).Set(reflect.ValueOf(*key))
+		decode.AllocateField(vBase, keyPath).Set(reflect.ValueOf(*key))
 	}
 
-	allocateField(vTarget, scope).Set(vBase)
+	if applied {
+		recordProfileSources(entry.leaves, selector, scope, reflect.ValueOf(&defaults).Elem(),
+			reflect.ValueOf(&built).Elem(), sources, fmt.Sprint(*key))
+	}
+
+	decode.AllocateField(vTarget, scope).Set(vBase)
 	return nil
+}
+
+// recordProfileSources marks the values the profile changed and no source overrode.
+func recordProfileSources(
+	leaves []leafKey, selector leafKey, scope []string, defaults, built reflect.Value, sources *sourceSet, name string,
+) {
+	for _, k := range leaves {
+		if !inScope(k, scope) || slices.Equal(k.goPath, selector.goPath) {
+			continue
+		}
+
+		dv := lookupField(defaults, k.goPath[len(scope):])
+		bv := lookupField(built, k.goPath[len(scope):])
+		if len(k.entries) > 0 {
+			builtEntries := entriesByName(k, bv)
+			defaultEntries := entriesByName(k, dv)
+			for key, b := range builtEntries {
+				if old, ok := defaultEntries[key]; ok && sameValue(old.value, b.value) {
+					continue
+				}
+
+				// A source that replaced the whole entry dropped the profile's values in it.
+				if _, set := sources.source(b.path); set || sources.replacedWithin(b.path) {
+					continue
+				}
+
+				sources.record(b.path, Source{SourceProfile, name})
+			}
+
+			continue
+		}
+
+		if sameValue(dv, bv) {
+			continue
+		}
+
+		if _, set := sources.source(fieldPath(k.key)); !set {
+			sources.record(fieldPath(k.key), Source{SourceProfile, name})
+		}
+	}
+}
+
+// pathValue is a value set inside a map, with the segments naming its config key.
+type pathValue struct {
+	path  []string
+	value reflect.Value
+}
+
+// entriesByName names each value leaf sets inside v, as its flag would.
+func entriesByName(leaf leafKey, v reflect.Value) map[string]pathValue {
+	out := map[string]pathValue{}
+	if !v.IsValid() {
+		return out
+	}
+
+	for _, el := range leaf.entries {
+		if el.each != nil {
+			continue
+		}
+
+		walkEntries(el, fieldPath(leaf.key), derefOrZero(v), 0, func(path []string, value reflect.Value) {
+			out[pathKey(path)] = pathValue{path: path, value: value}
+		})
+	}
+
+	return out
+}
+
+func sameValue(a, b reflect.Value) bool {
+	if !a.IsValid() || !b.IsValid() {
+		return a.IsValid() == b.IsValid()
+	}
+
+	return reflect.DeepEqual(a.Interface(), b.Interface())
 }
 
 // In the form the field's flag takes.

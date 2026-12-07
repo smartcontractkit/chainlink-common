@@ -159,3 +159,5 @@ require (
 retract v1.3.0 // accidentally published
 
 retract v1.3.1 // exists only to retract v1.3.0
+
+replace github.com/smartcontractkit/chainlink-protos/cre/go => ../chainlink-protos/cre/go

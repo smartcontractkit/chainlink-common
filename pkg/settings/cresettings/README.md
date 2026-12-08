@@ -128,6 +128,8 @@ flowchart
     subgraph host.NewModule
         PerWorkflow.WASMCompressedBinarySizeLimit{{PerWorkflow.WASMCompressedBinarySizeLimit}}:::bound
         WASMPollOneoffSubscriptionLimit{{WASMPollOneoffSubscriptionLimit}}:::bound
+        PerWorkflow.CapabilityAwaitBatchLimit{{PerWorkflow.CapabilityAwaitBatchLimit}}:::bound
+        PerWorkflow.SecretsAwaitBatchLimit{{PerWorkflow.SecretsAwaitBatchLimit}}:::bound
     end
 
     subgraph syncer.ContractWorkflowSource.ListWorkflowMetadata

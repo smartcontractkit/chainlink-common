@@ -19,6 +19,7 @@ import (
 type targetEntry interface {
 	binder() *Binder
 	command() *cobra.Command
+	namespace() string
 	keys() []leafKey
 	addKey(k leafKey)
 	undocumented() []string
@@ -89,6 +90,8 @@ type typedEntry[T any] struct {
 func (e *typedEntry[T]) binder() *Binder { return e.b }
 
 func (e *typedEntry[T]) command() *cobra.Command { return e.cmd }
+
+func (e *typedEntry[T]) namespace() string { return e.ns }
 
 func (e *typedEntry[T]) keys() []leafKey { return e.leaves }
 

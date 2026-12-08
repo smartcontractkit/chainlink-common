@@ -91,6 +91,13 @@ type ModuleConfig struct {
 	// inject a limiter to provide dynamic settings.
 	MaxSubscriptionsLimiter limits.BoundLimiter[int]
 
+	// MaxAwaitCapabilitiesBatchLimiter and MaxAwaitSecretsBatchLimiter bound the number of IDs in a single
+	// await_capabilities / await_secrets call. They use the default values of
+	// cresettings.Default.PerWorkflow.CapabilityAwaitBatchLimit / SecretsAwaitBatchLimit;
+	// inject limiters to provide dynamic settings.
+	MaxAwaitCapabilitiesBatchLimiter limits.BoundLimiter[int]
+	MaxAwaitSecretsBatchLimiter      limits.BoundLimiter[int]
+
 	MaxLogLenBytes      uint32
 	MaxLogCountDONMode  uint32
 	MaxLogCountNodeMode uint32
@@ -163,6 +170,8 @@ type moduleLimiters struct {
 	maxResponseSize               limits.BoundLimiter[config.Size]
 	enforceResponseSize           limits.GateLimiter
 	maxSubscriptions              limits.BoundLimiter[int]
+	maxAwaitCapabilitiesBatch     limits.BoundLimiter[int]
+	maxAwaitSecretsBatch          limits.BoundLimiter[int]
 }
 
 func (l *moduleLimiters) close() {
@@ -180,6 +189,8 @@ func (l *moduleLimiters) close() {
 		l.maxResponseSize,
 		l.enforceResponseSize,
 		l.maxSubscriptions,
+		l.maxAwaitCapabilitiesBatch,
+		l.maxAwaitSecretsBatch,
 	}
 	for i := len(closers) - 1; i >= 0; i-- {
 		if closers[i] != nil {
@@ -356,6 +367,12 @@ func newModule(modCfg *ModuleConfig, load func(moduleLimiters) (*wasmtime.Module
 	}
 	if modCfg.MaxSubscriptionsLimiter == nil {
 		defaultLimiters.maxSubscriptions = limits.NewUpperBoundLimiter(cresettings.Default.WASMPollOneoffSubscriptionLimit.DefaultValue)
+	}
+	if modCfg.MaxAwaitCapabilitiesBatchLimiter == nil {
+		defaultLimiters.maxAwaitCapabilitiesBatch = limits.NewUpperBoundLimiter(cresettings.Default.PerWorkflow.CapabilityAwaitBatchLimit.DefaultValue)
+	}
+	if modCfg.MaxAwaitSecretsBatchLimiter == nil {
+		defaultLimiters.maxAwaitSecretsBatch = limits.NewUpperBoundLimiter(cresettings.Default.PerWorkflow.SecretsAwaitBatchLimit.DefaultValue)
 	}
 
 	metrics, err := newModuleMetrics()
@@ -985,16 +1002,9 @@ func createAwaitCapsFn(
 	return func(caller *wasmtime.Caller, awaitRequest, awaitRequestLen, responseBuffer, maxResponseLen int32) int64 {
 		defer exec.recordHostCall("await_capabilities", time.Now())
 
-		b, err := wasmRead(caller, awaitRequest, awaitRequestLen)
-		if err != nil {
-			errStr := fmt.Sprintf("error reading from wasm %s", err)
-			logger.Error(errStr)
-			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
-		}
-
 		req := &sdkpb.AwaitCapabilitiesRequest{}
-		err = proto.Unmarshal(b, req)
-		if err != nil {
+		limiter := limiterOrDefault(exec.module.cfg.MaxAwaitCapabilitiesBatchLimiter, exec.module.defaultLimiters.maxAwaitCapabilitiesBatch)
+		if err := readAwaitRequest(exec.ctx, caller, awaitRequest, awaitRequestLen, limiter, req); err != nil {
 			errStr := err.Error()
 			logger.Error(errStr)
 			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
@@ -1023,6 +1033,41 @@ func createAwaitCapsFn(
 
 		return size
 	}
+}
+
+// maxAwaitIDEncodedLen is the worst-case wire size of one ID in an await request: a negative int32
+// is a 10-byte varint, plus a tag byte and, if packed one ID per record, a length byte.
+const maxAwaitIDEncodedLen = 12
+
+type awaitRequest interface {
+	proto.Message
+	GetIds() []int32
+}
+
+// readAwaitRequest bounds the request size before copying it out of the guest, then bounds the
+// decoded ID count, so a guest can't make the host allocate proportionally to an oversized request.
+func readAwaitRequest(ctx context.Context, caller *wasmtime.Caller, ptr, ptrLen int32, limiter limits.BoundLimiter[int], req awaitRequest) error {
+	maxIDs, err := limiter.Limit(ctx)
+	if err != nil && !limits.IsErrRecoverable(err) {
+		return fmt.Errorf("failed to get await batch limit: %w", err)
+	}
+	if maxLen := int64(maxIDs) * maxAwaitIDEncodedLen; int64(ptrLen) > maxLen {
+		return fmt.Errorf("await request of %d bytes exceeds the maximum of %d bytes", ptrLen, maxLen)
+	}
+
+	b, err := wasmRead(caller, ptr, ptrLen)
+	if err != nil {
+		return fmt.Errorf("error reading from wasm %w", err)
+	}
+
+	if err = proto.Unmarshal(b, req); err != nil {
+		return err
+	}
+
+	if n := len(req.GetIds()); n > maxIDs {
+		return fmt.Errorf("await request of %d ids exceeds the batch limit of %d", n, maxIDs)
+	}
+	return nil
 }
 
 func createGetSecretsFn(
@@ -1064,16 +1109,9 @@ func createAwaitSecretsFn(
 	return func(caller *wasmtime.Caller, awaitRequest, awaitRequestLen, responseBuffer, maxResponseLen int32) int64 {
 		defer exec.recordHostCall("await_secrets", time.Now())
 
-		b, err := wasmRead(caller, awaitRequest, awaitRequestLen)
-		if err != nil {
-			errStr := fmt.Sprintf("error reading from wasm %s", err)
-			logger.Error(errStr)
-			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
-		}
-
 		req := &sdkpb.AwaitSecretsRequest{}
-		err = proto.Unmarshal(b, req)
-		if err != nil {
+		limiter := limiterOrDefault(exec.module.cfg.MaxAwaitSecretsBatchLimiter, exec.module.defaultLimiters.maxAwaitSecretsBatch)
+		if err := readAwaitRequest(exec.ctx, caller, awaitRequest, awaitRequestLen, limiter, req); err != nil {
 			errStr := err.Error()
 			logger.Error(errStr)
 			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)

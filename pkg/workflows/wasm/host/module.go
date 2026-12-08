@@ -1048,7 +1048,7 @@ type awaitRequest interface {
 // decoded ID count, so a guest can't make the host allocate proportionally to an oversized request.
 func readAwaitRequest(ctx context.Context, caller *wasmtime.Caller, ptr, ptrLen int32, limiter limits.BoundLimiter[int], req awaitRequest) error {
 	maxIDs, err := limiter.Limit(ctx)
-	if err != nil {
+	if err != nil && !limits.IsErrRecoverable(err) {
 		return fmt.Errorf("failed to get await batch limit: %w", err)
 	}
 	if maxLen := int64(maxIDs) * maxAwaitIDEncodedLen; int64(ptrLen) > maxLen {
@@ -1064,8 +1064,8 @@ func readAwaitRequest(ctx context.Context, caller *wasmtime.Caller, ptr, ptrLen 
 		return err
 	}
 
-	if err = limiter.Check(ctx, len(req.GetIds())); err != nil {
-		return fmt.Errorf("await request ids exceed the batch limit: %w", err)
+	if n := len(req.GetIds()); n > maxIDs {
+		return fmt.Errorf("await request of %d ids exceeds the batch limit of %d", n, maxIDs)
 	}
 	return nil
 }

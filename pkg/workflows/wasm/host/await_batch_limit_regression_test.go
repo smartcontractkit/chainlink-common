@@ -1,6 +1,8 @@
 package host
 
 import (
+	"context"
+	"errors"
 	"math"
 	"slices"
 	"testing"
@@ -46,48 +48,8 @@ func TestRegressionAwaitRejectsOversizedBatches(t *testing.T) {
 	require.Equal(t, 100, cresettings.Default.PerWorkflow.CapabilityAwaitBatchLimit.DefaultValue)
 	require.Equal(t, 100, cresettings.Default.PerWorkflow.SecretsAwaitBatchLimit.DefaultValue)
 
-	exec := &execution[*sdkpb.ExecutionResult]{
-		ctx: contexts.WithCRE(t.Context(), contexts.CRE{Workflow: "workflow-id"}),
-		module: &module{
-			cfg: &ModuleConfig{
-				MaxAwaitCapabilitiesBatchLimiter: capsLimiter,
-				MaxAwaitSecretsBatchLimiter:      secretsLimiter,
-			},
-			metrics: &fakeModuleMetrics{},
-		},
-		capabilityResponses: map[int32]<-chan *sdkpb.CapabilityResponse{},
-		secretsResponses:    map[int32]<-chan *secretsResponse{},
-	}
+	call := newAwaitHarness(t, contexts.WithCRE(t.Context(), contexts.CRE{Workflow: "workflow-id"}), capsLimiter, secretsLimiter)
 
-	lggr := logger.Test(t)
-	engine := wasmtime.NewEngine()
-	wasmBytes, err := wasmtime.Wat2Wasm(watAwait)
-	require.NoError(t, err)
-	mod, err := wasmtime.NewModule(engine, wasmBytes)
-	require.NoError(t, err)
-	store := wasmtime.NewStore(engine)
-	linker := wasmtime.NewLinker(engine)
-	require.NoError(t, linker.FuncWrap("env", "await_capabilities", createAwaitCapsFn(lggr, exec)))
-	require.NoError(t, linker.FuncWrap("env", "await_secrets", createAwaitSecretsFn(lggr, exec)))
-	inst, err := linker.Instantiate(store, mod)
-	require.NoError(t, err)
-	mem := inst.GetExport(store, "memory").Memory()
-
-	const respOffset, respSize = int32(4096), int32(256)
-	call := func(t *testing.T, fn string, req []byte, reqLen int32) string {
-		memWrite(t, mem, store, 0, req)
-		result, err := inst.GetExport(store, fn).Func().Call(store, int32(0), reqLen, respOffset, respSize)
-		require.NoError(t, err)
-		n := result.(int64)
-		require.Negative(t, n)
-		return string(memRead(t, mem, store, respOffset, int32(-n)))
-	}
-
-	packedZeroIDs := func(n int) []byte {
-		b := []byte{0x0a}
-		b = protowire.AppendVarint(b, uint64(n))
-		return append(b, make([]byte, n)...)
-	}
 	marshaledMinIDs := func(t *testing.T, n int) []byte {
 		b, err := proto.Marshal(&sdkpb.AwaitCapabilitiesRequest{Ids: slices.Repeat([]int32{math.MinInt32}, n)})
 		require.NoError(t, err)
@@ -144,5 +106,93 @@ func TestRegressionAwaitRejectsOversizedBatches(t *testing.T) {
 				assert.Contains(t, errStr, "exceeds the maximum of 1200 bytes")
 			})
 		})
+	}
+}
+
+// TestAwaitBatchLimitSettingsErrors checks that a degraded settings service doesn't fail every await
+// call: recoverable errors fall back to the limiter's value, while a missing tenant still rejects.
+func TestAwaitBatchLimitSettingsErrors(t *testing.T) {
+	t.Parallel()
+
+	ctx := contexts.WithCRE(t.Context(), contexts.CRE{Workflow: "workflow-id"})
+	for _, fn := range []string{"await_capabilities", "await_secrets"} {
+		t.Run(fn, func(t *testing.T) {
+			t.Run("recoverable error uses the fallback limit", func(t *testing.T) {
+				l := &erroringBoundLimiter{limit: 100, err: errors.New("settings unavailable")}
+				call := newAwaitHarness(t, ctx, l, l)
+
+				req := packedZeroIDs(100)
+				assert.Contains(t, call(t, fn, req, int32(len(req))), "failed to get call from store : 0")
+
+				req = packedZeroIDs(101)
+				assert.Contains(t, call(t, fn, req, int32(len(req))), "exceeds the batch limit of 100")
+
+				assert.Contains(t, call(t, fn, nil, 58_834_949), "exceeds the maximum of 1200 bytes")
+			})
+
+			t.Run("missing tenant is rejected", func(t *testing.T) {
+				l := &erroringBoundLimiter{err: limits.ErrMissingTenant{}}
+				call := newAwaitHarness(t, ctx, l, l)
+
+				req := packedZeroIDs(1)
+				assert.Contains(t, call(t, fn, req, int32(len(req))), "failed to get await batch limit")
+			})
+		})
+	}
+}
+
+type erroringBoundLimiter struct {
+	limit int
+	err   error
+}
+
+func (l *erroringBoundLimiter) Limit(context.Context) (int, error) { return l.limit, l.err }
+func (l *erroringBoundLimiter) Check(context.Context, int) error   { return l.err }
+func (l *erroringBoundLimiter) Close() error                       { return nil }
+
+func packedZeroIDs(n int) []byte {
+	b := []byte{0x0a}
+	b = protowire.AppendVarint(b, uint64(n))
+	return append(b, make([]byte, n)...)
+}
+
+// newAwaitHarness links the await host functions into a minimal guest and returns a func that
+// writes req into guest memory, calls fn with reqLen, and returns the error written back.
+func newAwaitHarness(t *testing.T, ctx context.Context, capsLimiter, secretsLimiter limits.BoundLimiter[int]) func(t *testing.T, fn string, req []byte, reqLen int32) string {
+	exec := &execution[*sdkpb.ExecutionResult]{
+		ctx: ctx,
+		module: &module{
+			cfg: &ModuleConfig{
+				MaxAwaitCapabilitiesBatchLimiter: capsLimiter,
+				MaxAwaitSecretsBatchLimiter:      secretsLimiter,
+			},
+			metrics: &fakeModuleMetrics{},
+		},
+		capabilityResponses: map[int32]<-chan *sdkpb.CapabilityResponse{},
+		secretsResponses:    map[int32]<-chan *secretsResponse{},
+	}
+
+	lggr := logger.Test(t)
+	engine := wasmtime.NewEngine()
+	wasmBytes, err := wasmtime.Wat2Wasm(watAwait)
+	require.NoError(t, err)
+	mod, err := wasmtime.NewModule(engine, wasmBytes)
+	require.NoError(t, err)
+	store := wasmtime.NewStore(engine)
+	linker := wasmtime.NewLinker(engine)
+	require.NoError(t, linker.FuncWrap("env", "await_capabilities", createAwaitCapsFn(lggr, exec)))
+	require.NoError(t, linker.FuncWrap("env", "await_secrets", createAwaitSecretsFn(lggr, exec)))
+	inst, err := linker.Instantiate(store, mod)
+	require.NoError(t, err)
+	mem := inst.GetExport(store, "memory").Memory()
+
+	const respOffset, respSize = int32(4096), int32(256)
+	return func(t *testing.T, fn string, req []byte, reqLen int32) string {
+		memWrite(t, mem, store, 0, req)
+		result, err := inst.GetExport(store, fn).Func().Call(store, int32(0), reqLen, respOffset, respSize)
+		require.NoError(t, err)
+		n := result.(int64)
+		require.Negative(t, n)
+		return string(memRead(t, mem, store, respOffset, int32(-n)))
 	}
 }

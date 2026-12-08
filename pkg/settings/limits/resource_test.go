@@ -18,6 +18,7 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/config"
 	"github.com/smartcontractkit/chainlink-common/pkg/contexts"
+	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings"
 )
 
@@ -138,6 +139,7 @@ func TestMakeResourcePoolLimiter_Update(t *testing.T) {
 	s.Key = "foo"
 	rl, err := MakeResourcePoolLimiter(f, s)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, rl.Close()) })
 
 	// validate
 	a, err := rl.Available(ctx)
@@ -595,4 +597,194 @@ func TestResourcePoolLimiter_OptionalScopeMissingTenant(t *testing.T) {
 	free, err := l.Wait(ctx, 2)
 	require.NoError(t, err)
 	free()
+}
+
+type funcGetter func(ctx context.Context, scope settings.Scope, key string) (string, error)
+
+func (f funcGetter) GetScoped(ctx context.Context, scope settings.Scope, key string) (string, error) {
+	return f(ctx, scope, key)
+}
+
+// TestScopedResourcePoolLimiter_WakeWaitersUsesConfiguredLimit asserts that queued waiters are admitted
+// against the configured limit rather than the compiled default.
+func TestScopedResourcePoolLimiter_WakeWaitersUsesConfiguredLimit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		toml string
+	}{
+		{"global", "[global.PerOwner]\nWorkflowExecutionConcurrencyLimit = '10'"},
+		{"owner", "[owner.abc.PerOwner]\nWorkflowExecutionConcurrencyLimit = '10'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			getter, err := settings.NewTOMLGetter([]byte(tc.toml))
+			require.NoError(t, err)
+			s := settings.Int(5)
+			s.Key = "PerOwner.WorkflowExecutionConcurrencyLimit"
+			s.Scope = settings.ScopeOwner
+			l, err := MakeResourcePoolLimiter(Factory{Settings: getter, Logger: logger.Test(t)}, s)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, l.Close()) })
+
+			ctx := contexts.WithCRE(t.Context(), contexts.CRE{Owner: "abc"})
+			const limit, numWaiters = 10, 6
+			frees := make([]func(), 0, limit)
+			for range limit {
+				free, err := l.Wait(ctx, 1)
+				require.NoError(t, err)
+				frees = append(frees, free)
+			}
+
+			usage, ok := l.(*scopedResourcePoolLimiter[int]).used.Load("abc")
+			require.True(t, ok)
+			enqueued := make(chan struct{}, numWaiters)
+			usage.(*resourcePoolUsage[int]).setOnEnqueue(func() { enqueued <- struct{}{} })
+
+			admitted := make(chan func(), numWaiters)
+			for range numWaiters {
+				go func() {
+					if free, err := l.Wait(ctx, 1); err == nil {
+						admitted <- free
+					}
+				}()
+				<-enqueued
+			}
+
+			for _, free := range frees {
+				free()
+			}
+			for i := range numWaiters {
+				select {
+				case free := <-admitted:
+					t.Cleanup(free)
+				case <-time.After(time.Second):
+					t.Fatalf("only %d of %d waiters admitted under limit %d", i, numWaiters, limit)
+				}
+			}
+		})
+	}
+}
+
+// TestScopedResourcePoolLimiter_LimitUpdateWakesWaiters asserts that raising a tenant's limit admits queued
+// waiters without any resources being freed.
+func TestScopedResourcePoolLimiter_LimitUpdateWakesWaiters(t *testing.T) {
+	t.Parallel()
+	var limit atomic.Int64
+	limit.Store(1)
+	getter := funcGetter(func(ctx context.Context, scope settings.Scope, key string) (string, error) {
+		if settings.ScopeOwner.Value(ctx) == "" {
+			return "", errors.New("missing owner")
+		}
+		return fmt.Sprint(limit.Load()), nil
+	})
+	s := settings.Int(1)
+	s.Key = "PerOwner.WorkflowExecutionConcurrencyLimit"
+	s.Scope = settings.ScopeOwner
+	l, err := MakeResourcePoolLimiter(Factory{Settings: getter, Logger: logger.Test(t)}, s)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, l.Close()) })
+
+	ctx := contexts.WithCRE(t.Context(), contexts.CRE{Owner: "abc"})
+	free, err := l.Wait(ctx, 1)
+	require.NoError(t, err)
+	t.Cleanup(free)
+
+	usage, ok := l.(*scopedResourcePoolLimiter[int]).used.Load("abc")
+	require.True(t, ok)
+	enqueued := make(chan struct{}, 1)
+	usage.(*resourcePoolUsage[int]).setOnEnqueue(func() { enqueued <- struct{}{} })
+
+	admitted := make(chan func(), 1)
+	go func() {
+		if free, err := l.Wait(ctx, 1); err == nil {
+			admitted <- free
+		}
+	}()
+	<-enqueued
+
+	limit.Store(2)
+	select {
+	case free := <-admitted:
+		t.Cleanup(free)
+	case <-time.After(pollPeriod * 3):
+		t.Fatal("queued waiter not admitted after limit was raised")
+	}
+}
+
+// TestScopedResourcePoolLimiter_StaleLookupDoesNotOverwriteUpdate asserts that a limit lookup which started
+// before an update cannot overwrite the updated limit once it completes.
+func TestScopedResourcePoolLimiter_StaleLookupDoesNotOverwriteUpdate(t *testing.T) {
+	t.Parallel()
+	var limit atomic.Int64
+	limit.Store(2)
+	var stall atomic.Pointer[chan struct{}]
+	stalled := make(chan struct{})
+	getter := funcGetter(func(ctx context.Context, scope settings.Scope, key string) (string, error) {
+		v := limit.Load()
+		if release := stall.Swap(nil); release != nil {
+			close(stalled)
+			<-*release
+		}
+		return fmt.Sprint(v), nil
+	})
+	s := settings.Int(1)
+	s.Key = "PerOwner.WorkflowExecutionConcurrencyLimit"
+	s.Scope = settings.ScopeOwner
+	l, err := MakeResourcePoolLimiter(Factory{Settings: getter, Logger: logger.Test(t)}, s)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, l.Close()) })
+
+	ctx := contexts.WithCRE(t.Context(), contexts.CRE{Owner: "abc"})
+	free1, err := l.Wait(ctx, 1)
+	require.NoError(t, err)
+	free2, err := l.Wait(ctx, 1)
+	require.NoError(t, err)
+
+	usage, ok := l.(*scopedResourcePoolLimiter[int]).used.Load("abc")
+	require.True(t, ok)
+	enqueued := make(chan struct{}, 1)
+	usage.(*resourcePoolUsage[int]).setOnEnqueue(func() { enqueued <- struct{}{} })
+	admitted := make(chan func(), 1)
+	go func() {
+		if free, err := l.Wait(ctx, 1); err == nil {
+			admitted <- free
+		}
+	}()
+	<-enqueued
+
+	// Stall a lookup after it reads 2, then lower the limit to 1 and apply the update.
+	release := make(chan struct{})
+	stall.Store(&release)
+	availableDone := make(chan struct{})
+	go func() {
+		_, _ = l.Available(ctx)
+		close(availableDone)
+	}()
+	<-stalled
+	limit.Store(1)
+	updateDone := make(chan struct{})
+	go func() {
+		usage.(*resourcePoolUsage[int]).onLimitUpdate(ctx)
+		close(updateDone)
+	}()
+	time.Sleep(50 * time.Millisecond) // let the update race ahead of the stalled lookup, if it can
+	close(release)
+	<-availableDone
+	<-updateDone
+
+	free1()
+	select {
+	case free := <-admitted:
+		free()
+		t.Fatal("waiter admitted above the updated limit")
+	case <-time.After(100 * time.Millisecond):
+	}
+	free2()
+	select {
+	case free := <-admitted:
+		free()
+	case <-time.After(time.Second):
+		t.Fatal("waiter not admitted after freeing all resources")
+	}
 }

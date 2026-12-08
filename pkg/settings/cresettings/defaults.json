@@ -197,7 +197,7 @@
 		"CapabilityCallTimeout": "3m0s",
 		"SecretsConcurrencyLimit": "5",
 		"CapabilityAwaitBatchLimit": "100",
-		"SecretsAwaitBatchLimit": "100",
+		"SecretsAwaitBatchLimit": "10",
 		"ExecutionConcurrencyLimit": "5",
 		"ExecutionTimeout": "5m0s",
 		"ExecutionResponseLimit": "100kb",

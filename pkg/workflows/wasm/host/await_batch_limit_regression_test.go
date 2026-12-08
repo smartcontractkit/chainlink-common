@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -43,10 +44,12 @@ func TestRegressionAwaitRejectsOversizedBatches(t *testing.T) {
 	lf := limits.Factory{Logger: logger.Test(t)}
 	capsLimiter, err := limits.MakeUpperBoundLimiter(lf, cresettings.Default.PerWorkflow.CapabilityAwaitBatchLimit)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, capsLimiter.Close()) })
 	secretsLimiter, err := limits.MakeUpperBoundLimiter(lf, cresettings.Default.PerWorkflow.SecretsAwaitBatchLimit)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, secretsLimiter.Close()) })
 	require.Equal(t, 100, cresettings.Default.PerWorkflow.CapabilityAwaitBatchLimit.DefaultValue)
-	require.Equal(t, 100, cresettings.Default.PerWorkflow.SecretsAwaitBatchLimit.DefaultValue)
+	require.Equal(t, 10, cresettings.Default.PerWorkflow.SecretsAwaitBatchLimit.DefaultValue)
 
 	call := newAwaitHarness(t, contexts.WithCRE(t.Context(), contexts.CRE{Workflow: "workflow-id"}), capsLimiter, secretsLimiter)
 
@@ -67,43 +70,51 @@ func TestRegressionAwaitRejectsOversizedBatches(t *testing.T) {
 		return b
 	}
 
-	for _, fn := range []string{"await_capabilities", "await_secrets"} {
+	for _, tc := range []struct {
+		fn    string
+		limit int
+	}{
+		{"await_capabilities", 100},
+		{"await_secrets", 10},
+	} {
+		fn, limit := tc.fn, tc.limit
+		maxBytes := fmt.Sprintf("exceeds the maximum of %d bytes", limit*12)
 		t.Run(fn, func(t *testing.T) {
 			t.Run("finding's exploit size is rejected before reading guest memory", func(t *testing.T) {
 				// Far larger than the guest's single page, so this would fail as out of bounds if read.
 				errStr := call(t, fn, nil, 58_834_949)
-				assert.Contains(t, errStr, "exceeds the maximum of 1200 bytes")
+				assert.Contains(t, errStr, maxBytes)
 			})
 
 			t.Run("more ids than the batch limit are rejected", func(t *testing.T) {
-				req := packedZeroIDs(101)
+				req := packedZeroIDs(limit + 1)
 				errStr := call(t, fn, req, int32(len(req)))
-				assert.Contains(t, errStr, "batch limit")
+				assert.Contains(t, errStr, fmt.Sprintf("exceeds the batch limit of %d", limit))
 			})
 
 			t.Run("ids up to the batch limit are accepted", func(t *testing.T) {
-				req := packedZeroIDs(100)
+				req := packedZeroIDs(limit)
 				errStr := call(t, fn, req, int32(len(req)))
 				assert.Contains(t, errStr, "failed to get call from store : 0")
 			})
 
 			t.Run("marshaled ids with maximal varints up to the batch limit are accepted", func(t *testing.T) {
-				req := marshaledMinIDs(t, 100)
+				req := marshaledMinIDs(t, limit)
 				errStr := call(t, fn, req, int32(len(req)))
 				assert.Contains(t, errStr, "failed to get call from store")
 			})
 
 			t.Run("worst-case id encoding up to the batch limit is accepted", func(t *testing.T) {
-				req := worstCaseIDs(100)
-				require.Len(t, req, 1200)
+				req := worstCaseIDs(limit)
+				require.Len(t, req, limit*12)
 				errStr := call(t, fn, req, int32(len(req)))
 				assert.Contains(t, errStr, "failed to get call from store : -2147483648")
 			})
 
 			t.Run("one byte over the worst-case encoding is rejected", func(t *testing.T) {
-				req := append(worstCaseIDs(100), 0)
+				req := append(worstCaseIDs(limit), 0)
 				errStr := call(t, fn, req, int32(len(req)))
-				assert.Contains(t, errStr, "exceeds the maximum of 1200 bytes")
+				assert.Contains(t, errStr, maxBytes)
 			})
 		})
 	}

@@ -257,7 +257,7 @@ var Default = Schema{
 		CapabilityCallTimeout:          Duration(3 * time.Minute),
 		SecretsConcurrencyLimit:        Int(5),
 		CapabilityAwaitBatchLimit:      Int(100),
-		SecretsAwaitBatchLimit:         Int(100),
+		SecretsAwaitBatchLimit:         Int(10), // each awaited GetSecretsRequest is already a batch request
 		ExecutionConcurrencyLimit:      Int(5),
 		ExecutionTimeout:               Duration(5 * time.Minute),
 		ExecutionResponseLimit:         Size(100 * config.KByte),

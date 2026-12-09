@@ -375,6 +375,19 @@ func TestPersistentHooks(t *testing.T) {
 	})
 }
 
+func TestNamespacesListsRegisteredNamespaces(t *testing.T) {
+	root := newRoot(t)
+	sub := &cobra.Command{Use: "sub", RunE: func(*cobra.Command, []string) error { return nil }}
+	root.AddCommand(sub)
+	b := newBinder(t, testOptions)
+	require.NoError(t, b.Register(root, &BasicConfig{}))
+	require.NoError(t, b.RegisterInNamespace(root, "Second", &RequiredField{}))
+	require.NoError(t, b.RegisterInNamespace(sub, "First", &BasicConfig{}))
+	require.NoError(t, b.RegisterInNamespace(sub, "Second", &RequiredField{}))
+
+	assert.Equal(t, []string{"First", "Second"}, b.Namespaces())
+}
+
 func TestUndocumentedListsFlagsWithoutHelp(t *testing.T) {
 	assert.Equal(t, []string{"value"}, bind(t, newRoot(t), &BasicConfig{}, testOptions).Undocumented())
 	assert.Empty(t, bind(t, newRoot(t), &simple.Config{}, testOptions).Undocumented())

@@ -243,6 +243,22 @@ func entryEnvVarsClash(entries []targetEntry) error {
 	return nil
 }
 
+// Namespaces lists, sorted and once each, the non-empty namespaces structs were registered under with
+// [Binder.RegisterInNamespace]. Those from [Binder.Register] are not named and are left out.
+func (b *Binder) Namespaces() []string {
+	var names []string
+	for _, entries := range b.entries {
+		for _, e := range entries {
+			if ns := e.namespace(); ns != "" {
+				names = append(names, ns)
+			}
+		}
+	}
+
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
 // Undocumented lists, sorted, the keys of flags without help text, usually because their struct's package has no
 // generated DocComments. This can be used in a test, for example, as require.Empty(t, b.Undocumented()).
 func (b *Binder) Undocumented() []string {

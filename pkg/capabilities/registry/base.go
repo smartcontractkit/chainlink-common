@@ -39,9 +39,14 @@ var _ CapabilitiesRegistryBase = (*baseRegistry)(nil)
 
 func NewBaseRegistry(lggr logger.Logger) CapabilitiesRegistryBase {
 	return &baseRegistry{
-		m:       map[string]atomicBaseCapability{},
-		lggr:    logger.Named(lggr, "registries.basic"),
-		timings: replaceTimings{grace: defaultReplaceGracePeriod, replay: defaultReplayTimeout},
+		m:    map[string]atomicBaseCapability{},
+		lggr: logger.Named(lggr, "registries.basic"),
+		timings: replaceTimings{
+			grace:       defaultReplaceGracePeriod,
+			replay:      defaultReplayTimeout,
+			replayRetry: defaultReplayRetryDelay,
+			probe:       defaultProbeTimeout,
+		},
 	}
 }
 
@@ -147,11 +152,12 @@ func (r *baseRegistry) List(_ context.Context) ([]capabilities.BaseCapability, e
 }
 
 // Add adds a capability to the registry, or replaces the one with the same ID when the
-// connection of that one is down.
+// connection of that one is down, or is not ready and the capability does not answer.
 //
 // A replaced capability gets a grace period for its calls in flight; after that they are
 // cancelled with [ErrCapabilityReplaced]. Its trigger registrations are replayed onto the
-// new capability in the background, after Add has returned.
+// new capability in the background, after Add has returned. A registration that fails
+// there is tried again for as long as the new capability is in the registry.
 func (r *baseRegistry) Add(ctx context.Context, c capabilities.BaseCapability) error {
 	if c == nil {
 		return errors.New("cannot add a nil capability to the registry")

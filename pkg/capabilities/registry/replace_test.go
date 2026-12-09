@@ -2,7 +2,10 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -24,7 +27,26 @@ const (
 
 func newTestRegistry(t *testing.T) *baseRegistry {
 	r := NewBaseRegistry(logger.Test(t)).(*baseRegistry)
-	r.timings = replaceTimings{grace: testGrace, replay: tests.WaitTimeout(t)}
+	r.timings = replaceTimings{grace: testGrace, replay: tests.WaitTimeout(t), replayRetry: testGrace, probe: testGrace}
+	// A replay runs in the background and logs. It must be over before the test is.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		r.mu.RLock()
+		entries := slices.Collect(maps.Values(r.m))
+		r.mu.RUnlock()
+		for _, entry := range entries {
+			if entry.Update(ctx, nil) != nil {
+				continue
+			}
+			switch a := entry.(type) {
+			case *atomicTriggerCapability:
+				a.registrations.manager.replays.Wait()
+			case *atomicExecuteAndTriggerCapability:
+				a.registrations.manager.replays.Wait()
+			}
+		}
+	})
 	return r
 }
 
@@ -42,6 +64,7 @@ type fakeCapability struct {
 	linger        time.Duration
 	inFlight      int
 	registerCalls int
+	failRegisters int // this many of the next RegisterTrigger calls fail
 	registered    map[string]chan capabilities.TriggerResponse
 }
 
@@ -91,8 +114,22 @@ func (f *fakeCapability) call(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		time.Sleep(linger)
-		return context.Cause(ctx)
+		// As a gRPC client does: the error does not carry the cause of the cancellation.
+		return ctx.Err()
 	}
+}
+
+// Info waits like any other call when the connection is neither up nor known to be down.
+func (f *fakeCapability) Info(ctx context.Context) (capabilities.CapabilityInfo, error) {
+	f.mu.Lock()
+	waits := f.hold != nil && (f.state == connectivity.Idle || f.state == connectivity.Connecting)
+	f.mu.Unlock()
+	if waits {
+		if err := f.call(ctx); err != nil {
+			return capabilities.CapabilityInfo{}, err
+		}
+	}
+	return f.CapabilityInfo, nil
 }
 
 func (f *fakeCapability) callsInFlight() int {
@@ -138,7 +175,14 @@ func (f *fakeCapability) GetState() connectivity.State {
 func (f *fakeCapability) RegisterTrigger(ctx context.Context, req capabilities.TriggerRegistrationRequest) (<-chan capabilities.TriggerResponse, error) {
 	f.mu.Lock()
 	f.registerCalls++
+	fail := f.failRegisters > 0
+	if fail {
+		f.failRegisters--
+	}
 	f.mu.Unlock()
+	if fail {
+		return nil, errors.New("not now")
+	}
 	if err := f.call(ctx); err != nil {
 		return nil, err
 	}
@@ -461,6 +505,7 @@ func TestRegistry_ReplayIsBoundedForEachRegistration(t *testing.T) {
 	ctx := t.Context()
 	r := newTestRegistry(t)
 	r.timings.replay = testGrace
+	r.timings.replayRetry = tests.WaitTimeout(t) // no second attempt within this test
 
 	old := newFakeCapability(id, capabilities.CapabilityTypeCombined)
 	require.NoError(t, r.Add(ctx, old))
@@ -476,40 +521,185 @@ func TestRegistry_ReplayIsBoundedForEachRegistration(t *testing.T) {
 	silent.stopAnswering(connectivity.Ready)
 	require.NoError(t, requireReturns(t, goCall(func() error { return r.Add(ctx, silent) })))
 
+	// Each registration is given up after the replay timeout, and the next one gets its turn.
+	require.Eventually(t, func() bool { return silent.registerTriggerCalls() == 2 }, tests.WaitTimeout(t), time.Millisecond)
 	lock := r.m[id].(*atomicExecuteAndTriggerCapability).registrations.lock
-	require.NoError(t, requireReturns(t, goCall(func() error { return lock.lock(ctx) })), "the replay must end and release the lock")
+	require.NoError(t, requireReturns(t, goCall(func() error { return lock.lock(ctx) })), "the replay must release the lock")
 	lock.unlock()
-	assert.Equal(t, 2, silent.registerTriggerCalls())
 }
 
-// Which connection states of the current capability allow its replacement.
-func TestRegistry_AddReplacesOnlyACapabilityThatIsNotConnected(t *testing.T) {
+// Which connection states of the current capability allow its replacement. A healthy
+// client is Idle after a time without calls, so Idle and Connecting allow it only when the
+// capability does not answer.
+func TestRegistry_AddReplacesOnlyACapabilityThatIsDown(t *testing.T) {
 	t.Parallel()
 	const id = "write_evm@1.0.0"
-	for state, replaced := range map[connectivity.State]bool{
-		connectivity.Shutdown:         true,
-		connectivity.TransientFailure: true,
-		connectivity.Idle:             true,
-		// A client whose peer is gone alternates between TransientFailure and Connecting.
-		connectivity.Connecting: true,
-		connectivity.Ready:      false,
+	for _, tc := range []struct {
+		state    connectivity.State
+		answers  bool
+		replaced bool
+	}{
+		{connectivity.Shutdown, true, true},
+		{connectivity.TransientFailure, true, true},
+		{connectivity.Idle, true, false},
+		{connectivity.Idle, false, true},
+		{connectivity.Connecting, true, false},
+		{connectivity.Connecting, false, true},
+		{connectivity.Ready, true, false},
+		{connectivity.Ready, false, false},
 	} {
-		t.Run(state.String(), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/answers=%t", tc.state, tc.answers), func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			r := newTestRegistry(t)
 			current := newFakeCapability(id, capabilities.CapabilityTypeTarget)
-			current.state = state
 			require.NoError(t, r.Add(ctx, current))
+			if tc.answers {
+				current.state = tc.state
+			} else {
+				current.stopAnswering(tc.state)
+			}
 
-			err := r.Add(ctx, newFakeCapability(id, capabilities.CapabilityTypeTarget))
-			if replaced {
+			err := requireReturns(t, goCall(func() error { return r.Add(ctx, newFakeCapability(id, capabilities.CapabilityTypeTarget)) }))
+			if tc.replaced {
 				require.NoError(t, err)
 			} else {
 				require.ErrorIs(t, err, ErrCapabilityAlreadyExists)
 			}
 		})
 	}
+}
+
+// A replayed registration that fails is tried again, and the events of the new capability
+// then arrive on the channel that the user already has.
+func TestRegistry_ReplayTriesAFailedRegistrationAgain(t *testing.T) {
+	t.Parallel()
+	const id = "evm:ChainSelector:1@1.0.0"
+	ctx := t.Context()
+	r := newTestRegistry(t)
+
+	old := newFakeCapability(id, capabilities.CapabilityTypeCombined)
+	require.NoError(t, r.Add(ctx, old))
+	onNode, err := r.GetTrigger(ctx, id)
+	require.NoError(t, err)
+	events, err := onNode.RegisterTrigger(ctx, triggerRequest("a"))
+	require.NoError(t, err)
+	_, err = onNode.RegisterTrigger(ctx, triggerRequest("b"))
+	require.NoError(t, err)
+	old.stopAnswering(connectivity.TransientFailure)
+
+	next := newFakeCapability(id, capabilities.CapabilityTypeCombined)
+	next.failRegisters = 2 // the first attempt fails for "a" and for "b"
+	require.NoError(t, requireReturns(t, goCall(func() error { return r.Add(ctx, next) })))
+
+	require.Eventually(t, func() bool { return next.sendEvent("a", "from-next") }, tests.WaitTimeout(t), time.Millisecond)
+	select {
+	case resp := <-events:
+		assert.Equal(t, "from-next", resp.Event.ID)
+	case <-time.After(tests.WaitTimeout(t)):
+		require.FailNow(t, "no event from the new capability")
+	}
+	require.Eventually(t, func() bool { return next.isRegistered("b") }, tests.WaitTimeout(t), time.Millisecond)
+	assert.Equal(t, 4, next.registerTriggerCalls(), "one failed attempt and one that succeeds, for each of the two")
+}
+
+// A registration that is unregistered while the replay is in progress is not replayed, so
+// the new capability does not fire a trigger that its workflow has given up.
+func TestRegistry_UnregisterDuringTheReplay(t *testing.T) {
+	t.Parallel()
+	const id = "evm:ChainSelector:1@1.0.0"
+	ctx := t.Context()
+	r := newTestRegistry(t)
+
+	old := newFakeCapability(id, capabilities.CapabilityTypeCombined)
+	require.NoError(t, r.Add(ctx, old))
+	onNode, err := r.GetTrigger(ctx, id)
+	require.NoError(t, err)
+	for _, triggerID := range []string{"a", "b", "c"} {
+		_, err = onNode.RegisterTrigger(ctx, triggerRequest(triggerID))
+		require.NoError(t, err)
+	}
+	old.stopAnswering(connectivity.TransientFailure)
+
+	slow := newFakeCapability(id, capabilities.CapabilityTypeCombined)
+	resume := slow.stopAnswering(connectivity.Ready)
+	require.NoError(t, requireReturns(t, goCall(func() error { return r.Add(ctx, slow) })))
+	requireInFlight(t, slow, 1) // the replay waits in the registration of "a"
+
+	// It waits for that one registration, not for the whole replay.
+	unregister := goCall(func() error { return onNode.UnregisterTrigger(ctx, triggerRequest("c")) })
+	requireStillWaiting(t, unregister)
+	resume()
+	require.NoError(t, requireReturns(t, unregister))
+
+	require.Eventually(t, func() bool { return slow.isRegistered("b") }, tests.WaitTimeout(t), time.Millisecond)
+	assert.True(t, slow.isRegistered("a"))
+	assert.False(t, slow.isRegistered("c"))
+	assert.Equal(t, 2, slow.registerTriggerCalls())
+}
+
+// A registration that its user makes again while the replay is in progress is not replayed
+// on top of that.
+func TestRegistry_RegisterAgainDuringTheReplay(t *testing.T) {
+	t.Parallel()
+	const id = "evm:ChainSelector:1@1.0.0"
+	ctx := t.Context()
+	r := newTestRegistry(t)
+
+	old := newFakeCapability(id, capabilities.CapabilityTypeCombined)
+	require.NoError(t, r.Add(ctx, old))
+	onNode, err := r.GetTrigger(ctx, id)
+	require.NoError(t, err)
+	for _, triggerID := range []string{"a", "b"} {
+		_, err = onNode.RegisterTrigger(ctx, triggerRequest(triggerID))
+		require.NoError(t, err)
+	}
+	old.stopAnswering(connectivity.TransientFailure)
+
+	slow := newFakeCapability(id, capabilities.CapabilityTypeCombined)
+	resume := slow.stopAnswering(connectivity.Ready)
+	require.NoError(t, requireReturns(t, goCall(func() error { return r.Add(ctx, slow) })))
+	requireInFlight(t, slow, 1) // the replay waits in the registration of "a"
+
+	again := goCall(func() error {
+		_, registerErr := onNode.RegisterTrigger(ctx, triggerRequest("b"))
+		return registerErr
+	})
+	requireStillWaiting(t, again)
+	resume()
+	require.NoError(t, requireReturns(t, again))
+
+	lock := r.m[id].(*atomicExecuteAndTriggerCapability).registrations
+	lock.manager.replays.Wait()
+	assert.True(t, slow.isRegistered("a"))
+	assert.True(t, slow.isRegistered("b"))
+	assert.Equal(t, 2, slow.registerTriggerCalls())
+}
+
+// A registration that is unregistered while the entry has no capability is dropped, and
+// the capability that is added next does not get it.
+func TestRegistry_UnregisterWhileThereIsNoCapability(t *testing.T) {
+	t.Parallel()
+	const id = "evm:ChainSelector:1@1.0.0"
+	ctx := t.Context()
+	r := newTestRegistry(t)
+
+	old := newFakeCapability(id, capabilities.CapabilityTypeCombined)
+	require.NoError(t, r.Add(ctx, old))
+	onNode, err := r.GetTrigger(ctx, id)
+	require.NoError(t, err)
+	for _, triggerID := range []string{"kept", "dropped"} {
+		_, err = onNode.RegisterTrigger(ctx, triggerRequest(triggerID))
+		require.NoError(t, err)
+	}
+	require.NoError(t, r.Remove(ctx, id))
+	require.NoError(t, onNode.UnregisterTrigger(ctx, triggerRequest("dropped")))
+
+	next := newFakeCapability(id, capabilities.CapabilityTypeCombined)
+	require.NoError(t, r.Add(ctx, next))
+	require.Eventually(t, func() bool { return next.isRegistered("kept") }, tests.WaitTimeout(t), time.Millisecond)
+	assert.Equal(t, 1, next.registerTriggerCalls())
+	assert.False(t, next.isRegistered("dropped"))
 }
 
 // Add for an ID whose capability is still up fails as before, and must not disturb the

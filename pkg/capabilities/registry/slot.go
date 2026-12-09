@@ -3,7 +3,6 @@ package registry
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -19,13 +18,6 @@ const (
 	// defaultReplayTimeout bounds each trigger registration that is replayed onto a new
 	// capability.
 	defaultReplayTimeout = 30 * time.Second
-	// defaultReplayRetryDelay is the delay before the replayed registrations that failed
-	// are tried again. It doubles for each attempt, up to maxReplayRetryDelay.
-	defaultReplayRetryDelay = 5 * time.Second
-	maxReplayRetryDelay     = time.Minute
-	// defaultProbeTimeout bounds the call that checks whether a capability whose connection
-	// is not ready still answers.
-	defaultProbeTimeout = 2 * time.Second
 )
 
 // ErrCapabilityReplaced is the cause of the cancellation of a call that was still in
@@ -139,33 +131,6 @@ func (s *slot[T]) call(ctx context.Context) (current T, callCtx context.Context,
 	return current, callCtx, done, nil
 }
 
-// callErr is the error to return for a call that was made with a context from slot.call.
-// A call that the registry ended reports [ErrCapabilityReplaced], whatever the capability
-// returned for its cancelled context.
-func callErr(callCtx context.Context, err error) error {
-	if err == nil || errors.Is(err, ErrCapabilityReplaced) || !errors.Is(context.Cause(callCtx), ErrCapabilityReplaced) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", ErrCapabilityReplaced, err)
-}
-
-func (s *slot[T]) currentScope() *callScope {
-	_, scope, _ := s.load()
-	return scope
-}
-
-// answers reports whether the capability returns its info within the timeout.
-func (s *slot[T]) answers(ctx context.Context, timeout time.Duration) bool {
-	current, _, ok := s.load()
-	if !ok {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	_, err := current.Info(ctx)
-	return err == nil
-}
-
 func (s *slot[T]) state() connectivity.State {
 	current, _, ok := s.load()
 	if !ok {
@@ -179,7 +144,7 @@ func (s *slot[T]) state() connectivity.State {
 
 // replace puts next in the slot, or empties the slot when set is false.
 //
-// The calls in flight on the current capability get the grace period to finish. After that they
+// The calls in flight on the current capability get grace to finish. After that they
 // are cancelled with [ErrCapabilityReplaced], so a capability that no longer answers
 // cannot hold up its replacement.
 //
@@ -188,7 +153,7 @@ func (s *slot[T]) state() connectivity.State {
 //
 // With onlyIfDown, a capability whose connection is up (or whose state is not known) is
 // left alone, and replace returns a *stillUpError.
-func (s *slot[T]) replace(ctx context.Context, next T, set, onlyIfDown bool, regLock ctxMutex, timings replaceTimings) error {
+func (s *slot[T]) replace(ctx context.Context, next T, set, onlyIfDown bool, regLock ctxMutex, grace time.Duration) error {
 	if err := s.replacing.lock(ctx); err != nil {
 		return err
 	}
@@ -196,23 +161,17 @@ func (s *slot[T]) replace(ctx context.Context, next T, set, onlyIfDown bool, reg
 
 	if onlyIfDown {
 		switch state := s.state(); state {
-		case connectivity.Shutdown, connectivity.TransientFailure:
-			// Allow replace.
-		case connectivity.Idle, connectivity.Connecting:
-			// A client whose peer is gone alternates between TransientFailure and Connecting
-			// for as long as it retries, and is Idle when it has stopped. But the client of
-			// a healthy peer is also Idle after a time without calls, and Connecting when
-			// the next call arrives. So the state does not tell, and the capability is asked.
-			if s.answers(ctx, timings.probe) {
-				return &stillUpError{state: state}
-			}
+		case connectivity.Shutdown, connectivity.TransientFailure, connectivity.Idle, connectivity.Connecting:
+			// Allow replace. Connecting is in the list because a client whose peer is gone
+			// alternates between TransientFailure and Connecting for as long as it retries:
+			// without it, whether the peer's replacement is accepted depends on the instant.
 		default:
 			return &stillUpError{state: state}
 		}
 	}
 
 	_, old, _ := s.load()
-	abort := time.AfterFunc(timings.grace, func() { old.cancel(ErrCapabilityReplaced) })
+	abort := time.AfterFunc(grace, func() { old.cancel(ErrCapabilityReplaced) })
 	if regLock != nil {
 		if err := regLock.lock(ctx); err != nil {
 			// Not replaced. If the calls in flight were ended, later calls need a new scope.

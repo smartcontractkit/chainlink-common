@@ -31,10 +31,8 @@ type StateGetter interface {
 
 // replaceTimings are the limits that apply when a wrapped capability is replaced.
 type replaceTimings struct {
-	grace       time.Duration // see defaultReplaceGracePeriod
-	replay      time.Duration // see defaultReplayTimeout
-	replayRetry time.Duration // see defaultReplayRetryDelay
-	probe       time.Duration // see defaultProbeTimeout
+	grace  time.Duration // see defaultReplaceGracePeriod
+	replay time.Duration // see defaultReplayTimeout
 }
 
 // triggerRegistrations is the part that the wrappers of capabilities with triggers share.
@@ -45,8 +43,8 @@ type triggerRegistrations struct {
 	manager *triggerRegistrationManager
 }
 
-func newTriggerRegistrations(lggr logger.Logger, timings replaceTimings) triggerRegistrations {
-	return triggerRegistrations{lock: newCtxMutex(), manager: newTriggerRegistrationManager(lggr, timings)}
+func newTriggerRegistrations(lggr logger.Logger, replayTimeout time.Duration) triggerRegistrations {
+	return triggerRegistrations{lock: newCtxMutex(), manager: newTriggerRegistrationManager(lggr, replayTimeout)}
 }
 
 var _ capabilities.TriggerCapability = &atomicTriggerCapability{}
@@ -60,7 +58,7 @@ type atomicTriggerCapability struct {
 func newAtomicTriggerCapability(lggr logger.Logger, timings replaceTimings) *atomicTriggerCapability {
 	return &atomicTriggerCapability{
 		slot:          newSlot[capabilities.TriggerCapability](),
-		registrations: newTriggerRegistrations(lggr, timings),
+		registrations: newTriggerRegistrations(lggr, timings.replay),
 		timings:       timings,
 	}
 }
@@ -81,10 +79,11 @@ func (a *atomicTriggerCapability) update(ctx context.Context, c capabilities.Bas
 			return errors.New("trigger capability does not satisfy TriggerCapability interface")
 		}
 	}
-	if err := a.replace(ctx, tc, c != nil, onlyIfDown, a.registrations.lock, a.timings); err != nil {
+	if err := a.replace(ctx, tc, c != nil, onlyIfDown, a.registrations.lock, a.timings.grace); err != nil {
 		return err
 	}
-	a.registrations.manager.rebind(a.registrations.lock, a.currentScope, tc)
+	_, scope, _ := a.load()
+	a.registrations.manager.rebind(a.registrations.lock, scope, tc)
 	return nil
 }
 
@@ -94,8 +93,7 @@ func (a *atomicTriggerCapability) Info(ctx context.Context) (capabilities.Capabi
 		return capabilities.CapabilityInfo{}, err
 	}
 	defer done()
-	info, err := current.Info(ctx)
-	return info, callErr(ctx, err)
+	return current.Info(ctx)
 }
 
 func (a *atomicTriggerCapability) GetState() connectivity.State { return a.state() }
@@ -106,7 +104,7 @@ func (a *atomicTriggerCapability) AckEvent(ctx context.Context, triggerID string
 		return err
 	}
 	defer done()
-	return callErr(ctx, current.AckEvent(ctx, triggerID, eventID, method))
+	return current.AckEvent(ctx, triggerID, eventID, method)
 }
 
 func (a *atomicTriggerCapability) Load() *capabilities.TriggerCapability {
@@ -127,8 +125,7 @@ func (a *atomicTriggerCapability) RegisterTrigger(ctx context.Context, request c
 		return nil, err
 	}
 	defer done()
-	events, err := a.registrations.manager.register(ctx, current, request)
-	return events, callErr(ctx, err)
+	return a.registrations.manager.register(ctx, current, request)
 }
 
 func (a *atomicTriggerCapability) UnregisterTrigger(ctx context.Context, request capabilities.TriggerRegistrationRequest) error {
@@ -138,13 +135,10 @@ func (a *atomicTriggerCapability) UnregisterTrigger(ctx context.Context, request
 	defer a.registrations.lock.unlock()
 	current, ctx, done, err := a.call(ctx)
 	if err != nil {
-		// No capability has the registration: the one that had it is removed, or is being
-		// replaced. The registration is dropped, so that the next one does not get it.
-		a.registrations.manager.forget(request.TriggerID)
-		return nil
+		return err
 	}
 	defer done()
-	return callErr(ctx, a.registrations.manager.unregister(ctx, current, request))
+	return a.registrations.manager.unregister(ctx, current, request)
 }
 
 var _ capabilities.ExecutableCapability = &atomicExecuteCapability{}
@@ -174,7 +168,7 @@ func (a *atomicExecuteCapability) update(ctx context.Context, c capabilities.Bas
 			return errors.New("action does not satisfy ExecutableCapability interface")
 		}
 	}
-	return a.replace(ctx, ec, c != nil, onlyIfDown, nil, a.timings)
+	return a.replace(ctx, ec, c != nil, onlyIfDown, nil, a.timings.grace)
 }
 
 func (a *atomicExecuteCapability) Info(ctx context.Context) (capabilities.CapabilityInfo, error) {
@@ -183,8 +177,7 @@ func (a *atomicExecuteCapability) Info(ctx context.Context) (capabilities.Capabi
 		return capabilities.CapabilityInfo{}, err
 	}
 	defer done()
-	info, err := current.Info(ctx)
-	return info, callErr(ctx, err)
+	return current.Info(ctx)
 }
 
 func (a *atomicExecuteCapability) GetState() connectivity.State { return a.state() }
@@ -203,7 +196,7 @@ func (a *atomicExecuteCapability) RegisterToWorkflow(ctx context.Context, reques
 		return err
 	}
 	defer done()
-	return callErr(ctx, current.RegisterToWorkflow(ctx, request))
+	return current.RegisterToWorkflow(ctx, request)
 }
 
 func (a *atomicExecuteCapability) UnregisterFromWorkflow(ctx context.Context, request capabilities.UnregisterFromWorkflowRequest) error {
@@ -212,7 +205,7 @@ func (a *atomicExecuteCapability) UnregisterFromWorkflow(ctx context.Context, re
 		return err
 	}
 	defer done()
-	return callErr(ctx, current.UnregisterFromWorkflow(ctx, request))
+	return current.UnregisterFromWorkflow(ctx, request)
 }
 
 func (a *atomicExecuteCapability) Execute(ctx context.Context, request capabilities.CapabilityRequest) (capabilities.CapabilityResponse, error) {
@@ -221,8 +214,7 @@ func (a *atomicExecuteCapability) Execute(ctx context.Context, request capabilit
 		return capabilities.CapabilityResponse{}, err
 	}
 	defer done()
-	resp, err := current.Execute(ctx, request)
-	return resp, callErr(ctx, err)
+	return current.Execute(ctx, request)
 }
 
 var _ capabilities.ExecutableAndTriggerCapability = &atomicExecuteAndTriggerCapability{}
@@ -236,7 +228,7 @@ type atomicExecuteAndTriggerCapability struct {
 func newAtomicExecuteAndTriggerCapability(lggr logger.Logger, timings replaceTimings) *atomicExecuteAndTriggerCapability {
 	return &atomicExecuteAndTriggerCapability{
 		slot:          newSlot[capabilities.ExecutableAndTriggerCapability](),
-		registrations: newTriggerRegistrations(lggr, timings),
+		registrations: newTriggerRegistrations(lggr, timings.replay),
 		timings:       timings,
 	}
 }
@@ -257,10 +249,11 @@ func (a *atomicExecuteAndTriggerCapability) update(ctx context.Context, c capabi
 			return errors.New("target capability does not satisfy ExecutableAndTriggerCapability interface")
 		}
 	}
-	if err := a.replace(ctx, tc, c != nil, onlyIfDown, a.registrations.lock, a.timings); err != nil {
+	if err := a.replace(ctx, tc, c != nil, onlyIfDown, a.registrations.lock, a.timings.grace); err != nil {
 		return err
 	}
-	a.registrations.manager.rebind(a.registrations.lock, a.currentScope, tc)
+	_, scope, _ := a.load()
+	a.registrations.manager.rebind(a.registrations.lock, scope, tc)
 	return nil
 }
 
@@ -270,8 +263,7 @@ func (a *atomicExecuteAndTriggerCapability) Info(ctx context.Context) (capabilit
 		return capabilities.CapabilityInfo{}, err
 	}
 	defer done()
-	info, err := current.Info(ctx)
-	return info, callErr(ctx, err)
+	return current.Info(ctx)
 }
 
 func (a *atomicExecuteAndTriggerCapability) GetState() connectivity.State { return a.state() }
@@ -282,7 +274,7 @@ func (a *atomicExecuteAndTriggerCapability) AckEvent(ctx context.Context, trigge
 		return err
 	}
 	defer done()
-	return callErr(ctx, current.AckEvent(ctx, triggerID, eventID, method))
+	return current.AckEvent(ctx, triggerID, eventID, method)
 }
 
 func (a *atomicExecuteAndTriggerCapability) Load() *capabilities.ExecutableAndTriggerCapability {
@@ -303,8 +295,7 @@ func (a *atomicExecuteAndTriggerCapability) RegisterTrigger(ctx context.Context,
 		return nil, err
 	}
 	defer done()
-	events, err := a.registrations.manager.register(ctx, current, request)
-	return events, callErr(ctx, err)
+	return a.registrations.manager.register(ctx, current, request)
 }
 
 func (a *atomicExecuteAndTriggerCapability) UnregisterTrigger(ctx context.Context, request capabilities.TriggerRegistrationRequest) error {
@@ -314,13 +305,10 @@ func (a *atomicExecuteAndTriggerCapability) UnregisterTrigger(ctx context.Contex
 	defer a.registrations.lock.unlock()
 	current, ctx, done, err := a.call(ctx)
 	if err != nil {
-		// No capability has the registration: the one that had it is removed, or is being
-		// replaced. The registration is dropped, so that the next one does not get it.
-		a.registrations.manager.forget(request.TriggerID)
-		return nil
+		return err
 	}
 	defer done()
-	return callErr(ctx, a.registrations.manager.unregister(ctx, current, request))
+	return a.registrations.manager.unregister(ctx, current, request)
 }
 
 func (a *atomicExecuteAndTriggerCapability) RegisterToWorkflow(ctx context.Context, request capabilities.RegisterToWorkflowRequest) error {
@@ -329,7 +317,7 @@ func (a *atomicExecuteAndTriggerCapability) RegisterToWorkflow(ctx context.Conte
 		return err
 	}
 	defer done()
-	return callErr(ctx, current.RegisterToWorkflow(ctx, request))
+	return current.RegisterToWorkflow(ctx, request)
 }
 
 func (a *atomicExecuteAndTriggerCapability) UnregisterFromWorkflow(ctx context.Context, request capabilities.UnregisterFromWorkflowRequest) error {
@@ -338,7 +326,7 @@ func (a *atomicExecuteAndTriggerCapability) UnregisterFromWorkflow(ctx context.C
 		return err
 	}
 	defer done()
-	return callErr(ctx, current.UnregisterFromWorkflow(ctx, request))
+	return current.UnregisterFromWorkflow(ctx, request)
 }
 
 func (a *atomicExecuteAndTriggerCapability) Execute(ctx context.Context, request capabilities.CapabilityRequest) (capabilities.CapabilityResponse, error) {
@@ -347,6 +335,5 @@ func (a *atomicExecuteAndTriggerCapability) Execute(ctx context.Context, request
 		return capabilities.CapabilityResponse{}, err
 	}
 	defer done()
-	resp, err := current.Execute(ctx, request)
-	return resp, callErr(ctx, err)
+	return current.Execute(ctx, request)
 }

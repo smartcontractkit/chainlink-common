@@ -60,6 +60,12 @@ func GlobalEmitAsync(ctx context.Context, body []byte, attrKVs ...any) {
 	d.EmitAsync(ctx, body, attrKVs...)
 }
 
+// Delivery delivers a persisted event to its destination.
+type Delivery interface {
+	Emit(ctx context.Context, body []byte, attrKVs ...any) error
+	Close() error
+}
+
 // SetupConfig holds all configuration required to create and start a
 // DurableEmitter including its chip ingress transport clients.
 type SetupConfig struct {
@@ -91,6 +97,8 @@ type SetupConfig struct {
 	// chipingressbatch.ErrBufferedBytesExceeded.
 	MaxBufferedBytes int64 // default: 1GB
 
+	Delivery Delivery
+
 	// EmitterConfig overrides DefaultConfig when non-nil.
 	EmitterConfig *Config
 	// Meter is the OpenTelemetry meter for instrumentation. Nil disables metrics.
@@ -107,7 +115,7 @@ func Setup(
 	cfg SetupConfig,
 	lggr logger.Logger,
 ) (*DurableEmitter, error) {
-	if cfg.Endpoint == "" {
+	if cfg.Endpoint == "" && cfg.Delivery == nil {
 		return nil, errors.New("chip ingress endpoint is required for DurableEmitter")
 	}
 	if store == nil {
@@ -117,32 +125,37 @@ func Setup(
 		return nil, errors.New("logger is required for DurableEmitter")
 	}
 
-	auth, err := NewAuthHeaderProvider(cfg.Auth)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build chip ingress auth: %w", err)
-	}
+	var batchEmitter BatchEmitter
+	if cfg.Delivery != nil {
+		batchEmitter = newDeliveryBatchEmitter(cfg.Delivery, cfg)
+	} else {
+		auth, err := NewAuthHeaderProvider(cfg.Auth)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build chip ingress auth: %w", err)
+		}
 
-	chipOpts := buildChipOpts(cfg, auth)
+		chipOpts := buildChipOpts(cfg, auth)
 
-	// Primary client — owned by batch.Client, closed on batch.Client.Stop().
-	batchChipClient, err := chipingress.NewClient(cfg.Endpoint, chipOpts...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create batch chip ingress client: %w", err)
-	}
+		batchChipClient, err := chipingress.NewClient(cfg.Endpoint, chipOpts...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create batch chip ingress client: %w", err)
+		}
 
-	batchClient, err := chipingressbatch.NewBatchClient(batchChipClient,
-		chipingressbatch.WithBatchSize(defaultInt(cfg.BatchSize, 50)),
-		chipingressbatch.WithBatchInterval(defaultDuration(cfg.BatchInterval, 50*time.Millisecond)),
-		chipingressbatch.WithMaxConcurrentSends(defaultInt(cfg.MaxConcurrentSends, 4)),
-		chipingressbatch.WithMessageBuffer(defaultInt(cfg.MessageBufferSize, 10_000)),
-		chipingressbatch.WithMaxBufferedBytes(defaultInt64(cfg.MaxBufferedBytes, defaultMaxBufferedBytes)),
-		chipingressbatch.WithMaxPublishTimeout(defaultDuration(cfg.MaxPublishTimeout, 5*time.Second)),
-		chipingressbatch.WithShutdownTimeout(defaultDuration(cfg.ShutdownTimeout, 30*time.Second)),
-		chipingressbatch.WithClientName(chipingressbatch.ClientNameDurableEmitter),
-	)
-	if err != nil {
-		_ = batchChipClient.Close()
-		return nil, fmt.Errorf("failed to create batch client: %w", err)
+		batchClient, err := chipingressbatch.NewBatchClient(batchChipClient,
+			chipingressbatch.WithBatchSize(defaultInt(cfg.BatchSize, 50)),
+			chipingressbatch.WithBatchInterval(defaultDuration(cfg.BatchInterval, 50*time.Millisecond)),
+			chipingressbatch.WithMaxConcurrentSends(defaultInt(cfg.MaxConcurrentSends, 4)),
+			chipingressbatch.WithMessageBuffer(defaultInt(cfg.MessageBufferSize, 10_000)),
+			chipingressbatch.WithMaxBufferedBytes(defaultInt64(cfg.MaxBufferedBytes, defaultMaxBufferedBytes)),
+			chipingressbatch.WithMaxPublishTimeout(defaultDuration(cfg.MaxPublishTimeout, 5*time.Second)),
+			chipingressbatch.WithShutdownTimeout(defaultDuration(cfg.ShutdownTimeout, 30*time.Second)),
+			chipingressbatch.WithClientName(chipingressbatch.ClientNameDurableEmitter),
+		)
+		if err != nil {
+			_ = batchChipClient.Close()
+			return nil, fmt.Errorf("failed to create batch client: %w", err)
+		}
+		batchEmitter = batchClient
 	}
 
 	emitterCfg := DefaultConfig()
@@ -153,9 +166,9 @@ func Setup(
 		emitterCfg.TracerProvider = cfg.TracerProvider
 	}
 
-	emitter, err := NewDurableEmitter(store, batchClient, cfg.RetransmitEnabled, emitterCfg, lggr, cfg.Meter)
+	emitter, err := NewDurableEmitter(store, batchEmitter, cfg.RetransmitEnabled, emitterCfg, lggr, cfg.Meter)
 	if err != nil {
-		batchClient.Stop()
+		batchEmitter.Stop()
 		return nil, fmt.Errorf("failed to create durable emitter: %w", err)
 	}
 

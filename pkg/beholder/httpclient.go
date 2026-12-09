@@ -166,13 +166,7 @@ func NewHTTPClient(cfg Config, otlploghttpNew otlploghttpFactory) (*Client, erro
 		messageLogProcessor = sdklog.NewSimpleProcessor(sharedLogExporter)
 	}
 
-	messageAttributes := []attribute.KeyValue{
-		attribute.String(AttrKeyDataType, "custom_message"),
-	}
-	messageLoggerResource, err := sdkresource.Merge(
-		sdkresource.NewSchemaless(messageAttributes...),
-		baseResource,
-	)
+	messageLoggerResource, err := newMessageLoggerResource(baseResource)
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +199,8 @@ func NewHTTPClient(cfg Config, otlploghttpNew otlploghttpFactory) (*Client, erro
 		TracerProvider:        tracerProvider,
 		MeterProvider:         meterProvider,
 		MessageLoggerProvider: messageLoggerProvider,
+		baseResource:          baseResource,
+		logExporter:           sharedLogExporter,
 		lazySigner:            nil,
 		OnClose:               onClose,
 	}

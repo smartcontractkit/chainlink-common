@@ -194,11 +194,15 @@ func (s *Server) start(opts ...ServerOpt) error {
 	s.LimitsFactory.Logger = s.Logger.Named("LimitsFactory")
 	var meter otelmetric.Meter
 	var tracerProvider oteltrace.TracerProvider
+	var delivery durableemitter.Delivery
 	if bc := beholder.GetClient(); bc != nil {
 		meter = bc.Meter
 		tracerProvider = bc.TracerProvider
 		s.LimitsFactory.Meter = bc.Meter
 		s.LimitsFactory.Settings = s.cfg.settingsGetter
+		if d, err := bc.NewDurableDelivery(); err == nil {
+			delivery = d
+		}
 	}
 
 	if s.EnvConfig.ChipIngressDurableEmitterEnabled && s.EnvConfig.ChipIngressEndpoint != "" {
@@ -222,6 +226,7 @@ func (s *Server) start(opts ...ServerOpt) error {
 			EmitterConfig:     &emitterCfg,
 			Meter:             meter,
 			TracerProvider:    tracerProvider,
+			Delivery:          delivery,
 		}
 		store := durableemitter.NewPgDurableEventStore(s.DataSource)
 		var err error

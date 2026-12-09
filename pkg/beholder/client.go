@@ -60,6 +60,9 @@ type Client struct {
 	MeterProvider         otelmetric.MeterProvider
 	MessageLoggerProvider otellog.LoggerProvider
 
+	baseResource *sdkresource.Resource
+	logExporter  sdklog.Exporter
+
 	// lazySigner allows updating the keystore after client initialization.
 	lazySigner *lazySigner
 
@@ -347,6 +350,8 @@ func NewGRPCClient(cfg Config, otlploggrpcNew otlploggrpcFactory) (_ *Client, er
 		TracerProvider:        tracerProvider,
 		MeterProvider:         meterProvider,
 		MessageLoggerProvider: messageLoggerProvider,
+		baseResource:          baseResource,
+		logExporter:           sharedLogExporter,
 		lazySigner:            signer,
 		OnClose:               onClose,
 	}
@@ -773,13 +778,7 @@ func newMessageLoggerProviderOpts(cfg Config, baseResource *sdkresource.Resource
 		messageLogProcessor = sdklog.NewSimpleProcessor(sharedLogExporter)
 	}
 
-	messageAttributes := []attribute.KeyValue{
-		attribute.String(AttrKeyDataType, "custom_message"),
-	}
-	messageLoggerResource, err := sdkresource.Merge(
-		sdkresource.NewSchemaless(messageAttributes...),
-		baseResource,
-	)
+	messageLoggerResource, err := newMessageLoggerResource(baseResource)
 	if err != nil {
 		return nil, err
 	}

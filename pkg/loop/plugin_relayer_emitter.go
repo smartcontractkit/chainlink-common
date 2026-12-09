@@ -2,7 +2,6 @@ package loop
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"strings"
 	"time"
@@ -97,32 +96,40 @@ func (e *pluginRelayerConfigEmitter) emit(ctx context.Context) {
 		"nodes", len(payload.Nodes),
 	)
 
-	err = beholder.GetEmitter().Emit(ctx, payloadBytes,
-		beholder.AttrKeyDomain, beholderDomain,
-		beholder.AttrKeyEntity, beholderEntity,
-		beholder.AttrKeyDataSchema, beholderDataSchema,
-	)
-	if err != nil {
-		e.eng.Errorw(
-			"failed to emit ChainPluginConfig",
-			"err", err,
-			"payloadBytes", len(payloadBytes),
-			"chainID", e.chainID,
-			"nodes", len(payload.Nodes),
+	if durableemitter.GetGlobalEmitter() != nil {
+		err = durableemitter.GlobalEmit(ctx, payloadBytes,
+			"beholder_data_schema", beholderDataSchema,
+			"beholder_domain", beholderDomain,
+			"beholder_entity", beholderEntity,
+			"source", beholderDomain,
+			"type", beholderEntity,
 		)
-		return
-	}
-
-	err = durableemitter.GlobalEmit(ctx, payloadBytes, "source", beholderDomain, "type", beholderEntity)
-	if err != nil && !errors.Is(err, durableemitter.ErrNotInitialized) {
-		e.eng.Errorw(
-			"failed to durable-emit ChainPluginConfig",
-			"err", err,
-			"payloadBytes", len(payloadBytes),
-			"chainID", e.chainID,
-			"nodes", len(payload.Nodes),
+		if err != nil {
+			e.eng.Errorw(
+				"failed to durable-emit ChainPluginConfig",
+				"err", err,
+				"payloadBytes", len(payloadBytes),
+				"chainID", e.chainID,
+				"nodes", len(payload.Nodes),
+			)
+			return
+		}
+	} else {
+		err = beholder.GetEmitter().Emit(ctx, payloadBytes,
+			beholder.AttrKeyDomain, beholderDomain,
+			beholder.AttrKeyEntity, beholderEntity,
+			beholder.AttrKeyDataSchema, beholderDataSchema,
 		)
-		return
+		if err != nil {
+			e.eng.Errorw(
+				"failed to emit ChainPluginConfig",
+				"err", err,
+				"payloadBytes", len(payloadBytes),
+				"chainID", e.chainID,
+				"nodes", len(payload.Nodes),
+			)
+			return
+		}
 	}
 
 	e.eng.Debugw(

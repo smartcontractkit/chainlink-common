@@ -256,6 +256,8 @@ var Default = Schema{
 		CapabilityConcurrencyLimit:     Int(30), // we should rely on per-capability execution limits instead of concurrency limit
 		CapabilityCallTimeout:          Duration(3 * time.Minute),
 		SecretsConcurrencyLimit:        Int(5),
+		CapabilityAwaitBatchLimit:      Int(100),
+		SecretsAwaitBatchLimit:         Int(10), // each awaited GetSecretsRequest is already a batch request
 		ExecutionConcurrencyLimit:      Int(5),
 		ExecutionTimeout:               Duration(5 * time.Minute),
 		ExecutionResponseLimit:         Size(100 * config.KByte),
@@ -605,6 +607,12 @@ type Workflows struct {
 	CapabilityCallTimeout      Setting[time.Duration]
 
 	SecretsConcurrencyLimit Setting[int] `unit:"{secret}"`
+
+	// CapabilityAwaitBatchLimit and SecretsAwaitBatchLimit bound the number of IDs in a single
+	// await_capabilities / await_secrets host call, so that a guest can't make the host allocate
+	// memory proportional to an arbitrarily large request.
+	CapabilityAwaitBatchLimit Setting[int] `unit:"{capability}"`
+	SecretsAwaitBatchLimit    Setting[int] `unit:"{secret}"`
 
 	ExecutionConcurrencyLimit Setting[int] `unit:"{workflow}"`
 	ExecutionTimeout          Setting[time.Duration]

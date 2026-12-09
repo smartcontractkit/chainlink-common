@@ -116,7 +116,7 @@ func TestRegressionGetSecretsRejectsOversizedBatches(t *testing.T) {
 		call := newCall(t, nil)
 		// Larger than the guest's single page, so this would fail as out of bounds if read.
 		errStr := call(nil, 20_000_002)
-		assert.Contains(t, errStr, "exceeds the maximum of 2026 bytes")
+		assert.Contains(t, errStr, "exceeds the maximum of 2256 bytes")
 	})
 
 	t.Run("missing tenant is rejected", func(t *testing.T) {
@@ -125,26 +125,22 @@ func TestRegressionGetSecretsRejectsOversizedBatches(t *testing.T) {
 	})
 }
 
-// TestMaxSecretRequestEncodedLen pins the size estimate to the real encoding of a maximal entry,
-// and checks a worst-case batch fits the byte bound.
-func TestMaxSecretRequestEncodedLen(t *testing.T) {
+// TestSecretsRequestOverheads pins the overhead constants: a worst-case batch, with ids and namespaces
+// at their size limits and a maximal callback id, must fit the bound the host derives from them.
+func TestSecretsRequestOverheads(t *testing.T) {
 	t.Parallel()
 
 	key := cresettings.Default.VaultIdentifierKeySizeLimit.DefaultValue
 	ns := cresettings.Default.VaultIdentifierNamespaceSizeLimit.DefaultValue
 	owner := cresettings.Default.VaultIdentifierOwnerSizeLimit.DefaultValue
 	item := &sdkpb.SecretRequest{Id: strings.Repeat("k", int(key)), Namespace: strings.Repeat("n", int(ns))}
-	entry, err := proto.Marshal(&sdkpb.GetSecretsRequest{Requests: []*sdkpb.SecretRequest{item}})
-	require.NoError(t, err)
-
-	// The guest's SecretRequest has no owner, so the estimate adds an owner field (tag, length, value)
-	// on top of the real encoding. An empty owner still costs its tag and length.
-	assert.Equal(t, len(entry)+2, maxSecretRequestEncodedLen(key, ns, 0))
-	assert.Equal(t, len(entry)+2+int(owner), maxSecretRequestEncodedLen(key, ns, owner))
 
 	limit := cresettings.Default.VaultRequestBatchSizeLimit.DefaultValue
-	reqs := slices.Repeat([]*sdkpb.SecretRequest{item}, limit)
-	b, err := proto.Marshal(&sdkpb.GetSecretsRequest{Requests: reqs, CallbackId: math.MinInt32})
+	one, err := proto.Marshal(&sdkpb.GetSecretsRequest{Requests: []*sdkpb.SecretRequest{item}})
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(b), limit*maxSecretRequestEncodedLen(key, ns, owner)+secretsRequestEncodedOverhead)
+	assert.LessOrEqual(t, len(one), int(key+ns)+secretRequestEncodedOverhead)
+
+	b, err := proto.Marshal(&sdkpb.GetSecretsRequest{Requests: slices.Repeat([]*sdkpb.SecretRequest{item}, limit), CallbackId: math.MinInt32})
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(b), limit*int(key+ns+owner+secretRequestEncodedOverhead)+secretsRequestEncodedOverhead)
 }

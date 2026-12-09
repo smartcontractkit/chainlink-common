@@ -16,7 +16,6 @@ import (
 
 	"github.com/andybalholm/brotli"
 	"github.com/bytecodealliance/wasmtime-go/v50"
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/workflows/host"
@@ -1104,38 +1103,33 @@ func readAwaitRequest(ctx context.Context, caller *wasmtime.Caller, ptr, ptrLen 
 	return nil
 }
 
-// secretsRequestEncodedOverhead covers the rest of a get_secrets request: the callback id, a tag plus
-// a varint of up to 10 bytes, with some slack.
-const secretsRequestEncodedOverhead = 16
-
-// maxSecretRequestEncodedLen is the wire size of one entry in a GetSecretsRequest whose id and
-// namespace are at their size limits. The guest's SecretRequest has no owner, but the Vault
-// identifier it becomes does, so the owner limit is counted too as extra headroom.
-func maxSecretRequestEncodedLen(key, namespace, owner config.Size) int {
-	field := func(num protowire.Number, size config.Size) int {
-		return protowire.SizeTag(num) + protowire.SizeBytes(int(size))
-	}
-	entry := field(1, key) + field(2, namespace) + field(3, owner)
-	return protowire.SizeTag(1) + protowire.SizeBytes(entry)
-}
+const (
+	// secretsRequestEncodedOverhead covers the envelope of a get_secrets request: the callback id, a tag
+	// plus a varint of up to 10 bytes, with some slack.
+	secretsRequestEncodedOverhead = 16
+	// secretRequestEncodedOverhead covers the framing of one entry: its own tag and length, plus a tag
+	// and length for each of its fields, with some slack.
+	secretRequestEncodedOverhead = 32
+)
 
 // maxSecretsRequestLen is the largest encoded get_secrets request that fits the batch limit.
 func maxSecretsRequestLen(ctx context.Context, exec *execution[*sdkpb.ExecutionResult], maxRequests int) (int64, error) {
-	var sizes [3]config.Size
-	for i, l := range []struct {
+	var total config.Size
+	for _, l := range []struct {
 		configured, fallback limits.BoundLimiter[config.Size]
 	}{
 		{exec.module.cfg.MaxSecretKeySizeLimiter, exec.module.defaultLimiters.maxSecretKeySize},
 		{exec.module.cfg.MaxSecretNamespaceSizeLimiter, exec.module.defaultLimiters.maxSecretNamespaceSize},
+		// The guest's request has no owner; it is counted as headroom for the Vault identifier it becomes.
 		{exec.module.cfg.MaxSecretOwnerSizeLimiter, exec.module.defaultLimiters.maxSecretOwnerSize},
 	} {
 		size, err := limiterOrDefault(l.configured, l.fallback).Limit(ctx)
 		if err != nil && !limits.IsErrRecoverable(err) {
 			return 0, fmt.Errorf("failed to get secret identifier size limit: %w", err)
 		}
-		sizes[i] = size
+		total += size
 	}
-	return int64(maxRequests)*int64(maxSecretRequestEncodedLen(sizes[0], sizes[1], sizes[2])) + secretsRequestEncodedOverhead, nil
+	return int64(maxRequests)*(int64(total)+secretRequestEncodedOverhead) + secretsRequestEncodedOverhead, nil
 }
 
 func createGetSecretsFn(

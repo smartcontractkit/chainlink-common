@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796835807608,
+  "lastUpdate": 1796837285230,
   "repoUrl": "https://github.com/smartcontractkit/chainlink-common",
   "entries": {
     "Benchmark": [
@@ -67260,6 +67260,66 @@ window.BENCHMARK_DATA = {
             "value": 98401,
             "unit": "ns/op",
             "extra": "12176 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "tinianov@live.com",
+            "name": "Ryan Tinianov",
+            "username": "nolag"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9fd9d94d93a64de6d361eba0d949375adf788750",
+          "message": "Allow the cap registry to strip 0x prefix that's provided by libocr (#2596)",
+          "timestamp": "2026-12-09T17:15:49Z",
+          "tree_id": "7187f6e5fb02171072ffd09f69cc3a520f83b723",
+          "url": "https://github.com/smartcontractkit/chainlink-common/commit/9fd9d94d93a64de6d361eba0d949375adf788750"
+        },
+        "date": 1796837280366,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkKeystore_Sign/nop/in-process",
+            "value": 315.5,
+            "unit": "ns/op",
+            "extra": "3774759 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/nop/out-of-process",
+            "value": 73832,
+            "unit": "ns/op",
+            "extra": "16250 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/in-process",
+            "value": 352.3,
+            "unit": "ns/op",
+            "extra": "3395824 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/out-of-process",
+            "value": 76544,
+            "unit": "ns/op",
+            "extra": "15848 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/in-process",
+            "value": 22061,
+            "unit": "ns/op",
+            "extra": "54741 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/out-of-process",
+            "value": 104054,
+            "unit": "ns/op",
+            "extra": "10000 times\n4 procs"
           }
         ]
       }

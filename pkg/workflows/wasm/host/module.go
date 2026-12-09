@@ -16,6 +16,7 @@ import (
 
 	"github.com/andybalholm/brotli"
 	"github.com/bytecodealliance/wasmtime-go/v50"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/workflows/host"
@@ -98,6 +99,17 @@ type ModuleConfig struct {
 	MaxAwaitCapabilitiesBatchLimiter limits.BoundLimiter[int]
 	MaxAwaitSecretsBatchLimiter      limits.BoundLimiter[int]
 
+	// MaxSecretsBatchLimiter bounds the number of secrets requested in a single get_secrets call.
+	// It uses the default value of cresettings.Default.VaultRequestBatchSizeLimit, the limit the
+	// Vault DON enforces; inject a limiter to provide dynamic settings.
+	MaxSecretsBatchLimiter limits.BoundLimiter[int]
+	// MaxSecretKeySizeLimiter, MaxSecretNamespaceSizeLimiter and MaxSecretOwnerSizeLimiter size the
+	// largest get_secrets request the batch limit allows. They use the defaults of
+	// cresettings.Default.VaultIdentifier{Key,Namespace,Owner}SizeLimit.
+	MaxSecretKeySizeLimiter       limits.BoundLimiter[config.Size]
+	MaxSecretNamespaceSizeLimiter limits.BoundLimiter[config.Size]
+	MaxSecretOwnerSizeLimiter     limits.BoundLimiter[config.Size]
+
 	MaxLogLenBytes      uint32
 	MaxLogCountDONMode  uint32
 	MaxLogCountNodeMode uint32
@@ -172,6 +184,10 @@ type moduleLimiters struct {
 	maxSubscriptions              limits.BoundLimiter[int]
 	maxAwaitCapabilitiesBatch     limits.BoundLimiter[int]
 	maxAwaitSecretsBatch          limits.BoundLimiter[int]
+	maxSecretsBatch               limits.BoundLimiter[int]
+	maxSecretKeySize              limits.BoundLimiter[config.Size]
+	maxSecretNamespaceSize        limits.BoundLimiter[config.Size]
+	maxSecretOwnerSize            limits.BoundLimiter[config.Size]
 }
 
 func (l *moduleLimiters) close() {
@@ -191,6 +207,10 @@ func (l *moduleLimiters) close() {
 		l.maxSubscriptions,
 		l.maxAwaitCapabilitiesBatch,
 		l.maxAwaitSecretsBatch,
+		l.maxSecretsBatch,
+		l.maxSecretKeySize,
+		l.maxSecretNamespaceSize,
+		l.maxSecretOwnerSize,
 	}
 	for i := len(closers) - 1; i >= 0; i-- {
 		if closers[i] != nil {
@@ -373,6 +393,20 @@ func newModule(modCfg *ModuleConfig, load func(moduleLimiters) (*wasmtime.Module
 	}
 	if modCfg.MaxAwaitSecretsBatchLimiter == nil {
 		defaultLimiters.maxAwaitSecretsBatch = limits.NewUpperBoundLimiter(cresettings.Default.PerWorkflow.SecretsAwaitBatchLimit.DefaultValue)
+	}
+
+	if modCfg.MaxSecretsBatchLimiter == nil {
+		defaultLimiters.maxSecretsBatch = limits.NewUpperBoundLimiter(cresettings.Default.VaultRequestBatchSizeLimit.DefaultValue)
+	}
+
+	if modCfg.MaxSecretKeySizeLimiter == nil {
+		defaultLimiters.maxSecretKeySize = limits.NewUpperBoundLimiter(cresettings.Default.VaultIdentifierKeySizeLimit.DefaultValue)
+	}
+	if modCfg.MaxSecretNamespaceSizeLimiter == nil {
+		defaultLimiters.maxSecretNamespaceSize = limits.NewUpperBoundLimiter(cresettings.Default.VaultIdentifierNamespaceSizeLimit.DefaultValue)
+	}
+	if modCfg.MaxSecretOwnerSizeLimiter == nil {
+		defaultLimiters.maxSecretOwnerSize = limits.NewUpperBoundLimiter(cresettings.Default.VaultIdentifierOwnerSizeLimit.DefaultValue)
 	}
 
 	metrics, err := newModuleMetrics()
@@ -1070,12 +1104,65 @@ func readAwaitRequest(ctx context.Context, caller *wasmtime.Caller, ptr, ptrLen 
 	return nil
 }
 
+// secretsRequestEncodedOverhead covers the rest of a get_secrets request: the callback id, a tag plus
+// a varint of up to 10 bytes, with some slack.
+const secretsRequestEncodedOverhead = 16
+
+// maxSecretRequestEncodedLen is the wire size of one entry in a GetSecretsRequest whose id and
+// namespace are at their size limits. The guest's SecretRequest has no owner, but the Vault
+// identifier it becomes does, so the owner limit is counted too as extra headroom.
+func maxSecretRequestEncodedLen(key, namespace, owner config.Size) int {
+	field := func(num protowire.Number, size config.Size) int {
+		return protowire.SizeTag(num) + protowire.SizeBytes(int(size))
+	}
+	entry := field(1, key) + field(2, namespace) + field(3, owner)
+	return protowire.SizeTag(1) + protowire.SizeBytes(entry)
+}
+
+// maxSecretsRequestLen is the largest encoded get_secrets request that fits the batch limit.
+func maxSecretsRequestLen(ctx context.Context, exec *execution[*sdkpb.ExecutionResult], maxRequests int) (int64, error) {
+	var sizes [3]config.Size
+	for i, l := range []struct {
+		configured, fallback limits.BoundLimiter[config.Size]
+	}{
+		{exec.module.cfg.MaxSecretKeySizeLimiter, exec.module.defaultLimiters.maxSecretKeySize},
+		{exec.module.cfg.MaxSecretNamespaceSizeLimiter, exec.module.defaultLimiters.maxSecretNamespaceSize},
+		{exec.module.cfg.MaxSecretOwnerSizeLimiter, exec.module.defaultLimiters.maxSecretOwnerSize},
+	} {
+		size, err := limiterOrDefault(l.configured, l.fallback).Limit(ctx)
+		if err != nil && !limits.IsErrRecoverable(err) {
+			return 0, fmt.Errorf("failed to get secret identifier size limit: %w", err)
+		}
+		sizes[i] = size
+	}
+	return int64(maxRequests)*int64(maxSecretRequestEncodedLen(sizes[0], sizes[1], sizes[2])) + secretsRequestEncodedOverhead, nil
+}
+
 func createGetSecretsFn(
 	logger logger.Logger,
 	exec *execution[*sdkpb.ExecutionResult],
 ) func(caller *wasmtime.Caller, req, requestLen, responseBuffer, maxResponseLen int32) int64 {
 	return func(caller *wasmtime.Caller, req, requestLen, responseBuffer, maxResponseLen int32) int64 {
 		defer exec.recordHostCall("get_secrets", time.Now())
+
+		limiter := limiterOrDefault(exec.module.cfg.MaxSecretsBatchLimiter, exec.module.defaultLimiters.maxSecretsBatch)
+		maxRequests, innerErr := limiter.Limit(exec.ctx)
+		if innerErr != nil && !limits.IsErrRecoverable(innerErr) {
+			errStr := fmt.Sprintf("failed to get secrets batch limit: %s", innerErr)
+			logger.Error(errStr)
+			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
+		}
+		maxLen, innerErr := maxSecretsRequestLen(exec.ctx, exec, maxRequests)
+		if innerErr != nil {
+			errStr := innerErr.Error()
+			logger.Error(errStr)
+			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
+		}
+		if int64(requestLen) > maxLen {
+			errStr := fmt.Sprintf("secrets request of %d bytes exceeds the maximum of %d bytes", requestLen, maxLen)
+			logger.Error(errStr)
+			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
+		}
 
 		b, innerErr := wasmRead(caller, req, requestLen)
 		if innerErr != nil {
@@ -1089,6 +1176,12 @@ func createGetSecretsFn(
 		if innerErr != nil {
 			errStr := fmt.Sprintf("error calling proto unmarshal: %s", innerErr)
 			logger.Errorf("%s", errStr)
+			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
+		}
+
+		if n := len(r.Requests); n > maxRequests {
+			errStr := fmt.Sprintf("secrets batch of %d requests exceeds the limit of %d", n, maxRequests)
+			logger.Error(errStr)
 			return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
 		}
 

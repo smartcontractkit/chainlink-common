@@ -99,20 +99,20 @@ func TestRegisterRejectsAnExistingConfigFlag(t *testing.T) {
 	}
 }
 
-// A JSON-only byte-slice type is the yaml markup's leaf, but a flag or env var would still keep the text's own bytes,
-// so it gets neither and registration fails where the markup can't read it at all.
+// A JSON-only byte-slice type may decode from a markup's files, but a flag or env var would keep the text's own
+// bytes, so it gets neither under any markup.
 func TestJSONOnlyByteSlicesGetNoFlag(t *testing.T) {
 	type jsonConfig struct{ Raw json.RawMessage }
 
-	t.Run("yaml reads it as a leaf, but gives it no flag", func(t *testing.T) {
-		flags := flagsOf(t, &jsonConfig{}, Options{Markup: yamlmarkup.New(), Prefixes: []string{"TEST"}})
-		assert.Nil(t, flags.Lookup("raw"))
-	})
-
-	t.Run("toml can't read it at all", func(t *testing.T) {
-		err := newBinder(t, testOptions).Register(newRoot(t), &jsonConfig{})
-		require.ErrorContains(t, err, "is a named byte slice without encoding.TextUnmarshaler")
-	})
+	for name, opts := range map[string]Options{
+		"yaml": {Markup: yamlmarkup.New(), Prefixes: []string{"TEST"}},
+		"toml": {Markup: tomlmarkup.New(), Prefixes: []string{"TEST"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			flags := flagsOf(t, &jsonConfig{}, opts)
+			assert.Nil(t, flags.Lookup("raw"))
+		})
+	}
 }
 
 func TestConfigFilesHoldOnlyTheCommandsKeys(t *testing.T) {

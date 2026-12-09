@@ -85,12 +85,15 @@ func TestDecodeErrors(t *testing.T) {
 
 	t.Run("named byte slices", func(t *testing.T) {
 		err := markup.Decode(tomlmarkup.New(), "", []byte("Addr = '0xabcd'\n"), &rawBytesConfig{})
-		require.ErrorContains(t, err, "rawAddress is a named byte slice without encoding.TextUnmarshaler")
-		require.ErrorContains(t, err, "implement UnmarshalText")
+		require.ErrorContains(t, err, "rawAddress")
 
-		var c textBytesConfig
-		require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("Addr = 'abcd'\n"), &c))
-		assert.Equal(t, textAddress{0xab, 0xcd}, c.Addr)
+		var c rawBytesConfig
+		require.NoError(t, markup.Decode(yamlmarkup.New(), "yaml", []byte("Addr: [171, 205]\n"), &c))
+		assert.Equal(t, rawAddress{0xab, 0xcd}, c.Addr)
+
+		var h textBytesConfig
+		require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("Addr = 'abcd'\n"), &h))
+		assert.Equal(t, textAddress{0xab, 0xcd}, h.Addr)
 	})
 }
 

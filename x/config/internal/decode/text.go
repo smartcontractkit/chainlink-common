@@ -33,20 +33,11 @@ var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 // that raw text can't express.
 var rawBytes = reflect.TypeFor[[]byte]()
 
-// UnparsedBytes reports whether t is a named byte slice with no UnmarshalText, other than []byte itself: a document
-// can't decode into it, and a flag or env var would silently keep the text's own bytes.
+// UnparsedBytes reports whether a flag or env var would silently keep the text's own bytes in t: a named byte slice
+// other than []byte itself with no UnmarshalText. A markup may still decode such a type its own way, so this gates
+// only the cli's flags.
 func UnparsedBytes(t reflect.Type) bool {
 	return t != rawBytes && t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 && !ReadsText(t)
-}
-
-// checkBytes rejects an [UnparsedBytes] type.
-func checkBytes(t reflect.Type) error {
-	if UnparsedBytes(t) {
-		return fmt.Errorf("%s is a named byte slice without encoding.TextUnmarshaler, so a document can't decode into it "+
-			"and a flag or env var would silently keep the text's own bytes; implement UnmarshalText", t)
-	}
-
-	return nil
 }
 
 // Parsed as a cli flag would be: any Go literal base, and sized, so 256 overflows a uint8. []byte is text (JSON, PEM),

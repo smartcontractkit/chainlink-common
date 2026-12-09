@@ -192,10 +192,6 @@ func (ft fileTyper) convert(t reflect.Type) (reflect.Type, error) {
 
 		wrap = func(elem reflect.Type) reflect.Type { return reflect.MapOf(stringType, elem) }
 	case reflect.Slice:
-		if err := checkBytes(t); err != nil {
-			return nil, err
-		}
-
 		wrap = reflect.SliceOf
 	case reflect.Array:
 		wrap = func(elem reflect.Type) reflect.Type { return reflect.ArrayOf(t.Len(), elem) }

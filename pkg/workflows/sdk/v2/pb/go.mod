@@ -1,3 +1,3 @@
 module github.com/smartcontractkit/chainlink-common/pkg/workflows/sdk/v2/pb
 
-go 1.26.11
+go 1.26.12

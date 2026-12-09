@@ -113,6 +113,12 @@ func EmitTriggerExecutionStarted(ctx context.Context, labeler custmsg.MessageEmi
 	const entity = "workflows.v2.TriggerExecutionStarted"
 	const schema = "workflows.v2.trigger_execution_started"
 	if durableemitter.GetGlobalEmitter() != nil {
+		if err := beholder.ChipIngressSink().Emit(ctx, b,
+			"beholder_data_schema", schema,
+			"beholder_domain", "platform",
+			"beholder_entity", entity); err != nil {
+			return err
+		}
 		return durableemitter.GlobalEmit(ctx, b,
 			"beholder_data_schema", schema,
 			"beholder_domain", "platform",

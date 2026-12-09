@@ -49,7 +49,8 @@ type Client struct {
 	// Message Emitter
 	Emitter Emitter
 	// Chip
-	Chip chipingress.Client
+	Chip        chipingress.Client
+	chipEmitter Emitter
 
 	// domainEmitters are built when Config.ChipDomainEmittersEnabled is set and retrieved with ForDomain.
 	domainEmitters map[Domain]*domainEmitter
@@ -243,6 +244,7 @@ func NewGRPCClient(cfg Config, otlploggrpcNew otlploggrpcFactory) (_ *Client, er
 	var batchEmitterService *ChipIngressBatchEmitterService
 	var domainEmitters map[Domain]*domainEmitter
 	var chipIngressClient chipingress.Client = &chipingress.NoopClient{}
+	var chipIngressEmitter Emitter
 	lggr := cfg.ChipIngressLogger
 	if lggr == nil {
 		lggr = pkglogger.Nop()
@@ -305,7 +307,6 @@ func NewGRPCClient(cfg Config, otlploggrpcNew otlploggrpcFactory) (_ *Client, er
 			}
 		}()
 
-		var chipIngressEmitter Emitter
 		if cfg.ChipIngressBatchEmitterEnabled {
 			if cfg.ChipIngressLogger == nil {
 				return nil, errors.New("ChipIngressLogger is required when ChipIngressBatchEmitterEnabled is true")
@@ -345,6 +346,7 @@ func NewGRPCClient(cfg Config, otlploggrpcNew otlploggrpcFactory) (_ *Client, er
 		Meter:                 meter,
 		Emitter:               emitter,
 		Chip:                  chipIngressClient,
+		chipEmitter:           chipIngressEmitter,
 		domainEmitters:        domainEmitters,
 		LoggerProvider:        loggerProvider,
 		TracerProvider:        tracerProvider,

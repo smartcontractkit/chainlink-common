@@ -138,3 +138,16 @@ func ExtractAttributes(attrKVs ...any) map[string]any {
 
 	return attributesMap
 }
+
+// ChipIngressEmitter returns the client's chip-ingress emitter.
+func (c *Client) ChipIngressEmitter() Emitter {
+	if c.chipEmitter == nil {
+		return noopMessageEmitter{}
+	}
+	return c.chipEmitter
+}
+
+// ChipIngressSink returns the global client's chip-ingress emitter.
+func ChipIngressSink() Emitter {
+	return GetClient().ChipIngressEmitter()
+}

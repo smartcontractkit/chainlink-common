@@ -1,6 +1,8 @@
 package markup_test
 
 import (
+	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,6 +24,49 @@ type requiredConfig struct {
 	Set  string
 	Port uint16 `toml:"listen-port" json:"listen-port" validate:"required"`
 }
+
+type validatedSection struct{ OK bool }
+
+func (v validatedSection) ValidateConfig() error {
+	if !v.OK {
+		return errors.New("section is not ok")
+	}
+
+	return nil
+}
+
+type validatedChains map[uint32]validatedSection
+
+func (validatedChains) ValidateConfig() error { return errors.New("chains are not ok") }
+
+type validatedConfig struct {
+	Section validatedSection `toml:"my-section"`
+	Chains  validatedChains
+}
+
+type validatedRoot struct{ Name string }
+
+func (validatedRoot) ValidateConfig() error { return errors.New("root is not ok") }
+
+type validatedTagged struct {
+	Port uint16 `toml:"listen-port" validate:"gt=100"`
+}
+
+func (validatedTagged) ValidateConfig() error { return errors.New("should not be called") }
+
+type pointerValidated struct{ OK bool }
+
+func (p *pointerValidated) ValidateConfig() error {
+	if !p.OK {
+		return errors.New("pointer is not ok")
+	}
+
+	return nil
+}
+
+type hexKey uint32
+
+func (h hexKey) MarshalText() ([]byte, error) { return []byte(strconv.FormatUint(uint64(h), 16)), nil }
 
 func TestDecode(t *testing.T) {
 	for _, tc := range []struct {
@@ -80,5 +125,52 @@ func TestDecodeErrors(t *testing.T) {
 		lang := tomlmarkup.New()
 		require.EqualError(t, markup.Decode(lang, "", nil, decodeConfig{}), "target must be a non-nil pointer to struct")
 		assert.ErrorIs(t, markup.Decode(nil, "", nil, &decodeConfig{}), markup.Err)
+	})
+
+	t.Run("validated", func(t *testing.T) {
+		var c validatedConfig
+		err := markup.Decode(tomlmarkup.New(), "", []byte("[my-section]\nOK = true\n[Chains]\n16 = {}\n"), &c)
+		require.EqualError(t, err, "Chains: chains are not ok\nChains.16: section is not ok")
+
+		err = markup.Decode(tomlmarkup.New(), "", nil, &validatedRoot{})
+		require.EqualError(t, err, "root is not ok")
+
+		// The tags are checked first, so a value failing one is never read by ValidateConfig.
+		err = markup.Decode(tomlmarkup.New(), "", []byte("listen-port = 1\n"), &validatedTagged{})
+		require.EqualError(t, err, "listen-port failed on the 'gt=100' tag")
+
+		t.Run("an anonymous field once, through its parent", func(t *testing.T) {
+			type embedsValidated struct {
+				validatedSection
+			}
+
+			var c embedsValidated
+			require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("OK = true\n"), &c))
+
+			err := markup.Decode(tomlmarkup.New(), "", []byte("OK = false\n"), &c)
+			require.EqualError(t, err, "section is not ok")
+		})
+
+		t.Run("a map entry whose validator takes a pointer", func(t *testing.T) {
+			type holdsPointers struct {
+				Chains map[uint32]pointerValidated
+			}
+
+			var c holdsPointers
+			require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("[Chains]\n16 = {OK = true}\n"), &c))
+
+			err := markup.Decode(tomlmarkup.New(), "", []byte("[Chains]\n16 = {OK = false}\n"), &c)
+			require.EqualError(t, err, "Chains.16: pointer is not ok")
+		})
+
+		t.Run("a map key by its own text", func(t *testing.T) {
+			type holdsHexKeys struct {
+				Chains map[hexKey]validatedSection
+			}
+
+			var c holdsHexKeys
+			err := markup.Decode(tomlmarkup.New(), "", []byte("[Chains]\n16 = {OK = false}\n"), &c)
+			require.EqualError(t, err, "Chains.10: section is not ok")
+		})
 	})
 }

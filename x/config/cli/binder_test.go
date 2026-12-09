@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -721,6 +722,80 @@ func TestValidationErrorsInsideAListOrMapUseConfigKeys(t *testing.T) {
 			assert.NotContains(t, err.Error(), "Key: ")
 		})
 	}
+}
+
+type validatedInt int
+
+func (v validatedInt) ValidateConfig() error {
+	if v == 9 {
+		return errors.New("int is not ok")
+	}
+
+	return nil
+}
+
+type validatedEntry struct{ OK bool }
+
+func (v validatedEntry) ValidateConfig() error {
+	if !v.OK {
+		return errors.New("entry is not ok")
+	}
+
+	return nil
+}
+
+type validatedTagged struct {
+	Port uint16 `validate:"gt=100"`
+}
+
+func (validatedTagged) ValidateConfig() error { return errors.New("should not be called") }
+
+var validatedCalls int
+
+type countedEntry struct{}
+
+func (countedEntry) ValidateConfig() error { validatedCalls++; return nil }
+
+type countedMap map[uint32]countedEntry
+
+func (countedMap) ValidateConfig() error { return errors.New("map is not ok") }
+
+type validatedRootConfig struct{ Value string }
+
+func (validatedRootConfig) ValidateConfig() error { return errors.New("root is not ok") }
+
+func TestValidated(t *testing.T) {
+	type hasValidated struct {
+		Named validatedInt
+		Map   countedMap
+	}
+
+	t.Run("named and set by its sources", func(t *testing.T) {
+		var c hasValidated
+		require.EqualError(t, run(t, &c, testOptions, "--named", "9"),
+			"invalid configuration: Named: int is not ok; set it with --named, TEST_NAMED, Named in a config file\n"+
+				"Map: map is not ok; set it with Map in a config file")
+	})
+
+	t.Run("a map type under its own key", func(t *testing.T) {
+		validatedCalls = 0
+		var c hasValidated
+		require.EqualError(t, run(t, &c, testOptions, "--config", writeConfig(t, "[Map]\n16 = {}\n")),
+			"invalid configuration: Map: map is not ok; set it with Map in a config file")
+		// The entry validated fine, and each Validated value is called once.
+		assert.Equal(t, 1, validatedCalls)
+	})
+
+	t.Run("the root has no sources", func(t *testing.T) {
+		require.EqualError(t, run(t, &validatedRootConfig{}, testOptions), "invalid configuration: root is not ok")
+	})
+
+	t.Run("the tags are checked first", func(t *testing.T) {
+		var c validatedTagged
+		err := run(t, &c, testOptions, "--port", "1")
+		require.ErrorContains(t, err, "Port failed on the 'gt=100' tag")
+		assert.NotContains(t, err.Error(), "should not be called")
+	})
 }
 
 func TestRepeatedListFlagAppends(t *testing.T) {

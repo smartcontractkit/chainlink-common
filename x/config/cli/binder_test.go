@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -96,6 +97,22 @@ func TestRegisterRejectsAnExistingConfigFlag(t *testing.T) {
 			require.ErrorContains(t, newBinder(t, testOptions).Register(root, &BasicConfig{}), "flag --config is already defined on app")
 		})
 	}
+}
+
+// A JSON-only byte-slice type is the yaml markup's leaf, but a flag or env var would still keep the text's own bytes,
+// so it gets neither and registration fails where the markup can't read it at all.
+func TestJSONOnlyByteSlicesGetNoFlag(t *testing.T) {
+	type jsonConfig struct{ Raw json.RawMessage }
+
+	t.Run("yaml reads it as a leaf, but gives it no flag", func(t *testing.T) {
+		flags := flagsOf(t, &jsonConfig{}, Options{Markup: yamlmarkup.New(), Prefixes: []string{"TEST"}})
+		assert.Nil(t, flags.Lookup("raw"))
+	})
+
+	t.Run("toml can't read it at all", func(t *testing.T) {
+		err := newBinder(t, testOptions).Register(newRoot(t), &jsonConfig{})
+		require.ErrorContains(t, err, "is a named byte slice without encoding.TextUnmarshaler")
+	})
 }
 
 func TestConfigFilesHoldOnlyTheCommandsKeys(t *testing.T) {

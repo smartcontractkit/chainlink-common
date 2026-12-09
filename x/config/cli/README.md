@@ -154,9 +154,9 @@ the markup's to decode. With the TOML markup in the example above, for instance,
 does not fill an `int`, `300` does not fit an `int8`, and neither a `time.Duration` nor a `[]byte`
 takes a string.
 
-Only `[]byte` itself takes raw text. A named byte-slice type without `UnmarshalText` is rejected
-at `Register`, since a flag or env var would otherwise silently keep the text's own bytes instead
-of parsing them.
+Only `[]byte` itself takes raw text: a flag or env var would otherwise silently keep the text's
+own bytes. A named byte-slice type without `UnmarshalText` therefore gets no flag, and `Register`
+rejects it unless the markup reads it as a leaf some other way.
 
 ## Where to look
 

@@ -32,7 +32,7 @@ func canText(t reflect.Type) bool {
 		reflect.Float32, reflect.Float64:
 		return true
 	case reflect.Slice:
-		return t.Elem().Kind() == reflect.Uint8 || decode.ReadsText(t)
+		return decode.ReadsText(t) || t.Elem().Kind() == reflect.Uint8 && !decode.UnparsedBytes(t)
 	default:
 		return decode.ReadsText(t)
 	}

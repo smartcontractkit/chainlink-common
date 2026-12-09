@@ -33,10 +33,15 @@ var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 // that raw text can't express.
 var rawBytes = reflect.TypeFor[[]byte]()
 
-// checkBytes rejects a named byte slice with no UnmarshalText: a document can't decode into it, and a flag or env var
-// would silently keep the text's own bytes.
+// UnparsedBytes reports whether t is a named byte slice with no UnmarshalText, other than []byte itself: a document
+// can't decode into it, and a flag or env var would silently keep the text's own bytes.
+func UnparsedBytes(t reflect.Type) bool {
+	return t != rawBytes && t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 && !ReadsText(t)
+}
+
+// checkBytes rejects an [UnparsedBytes] type.
 func checkBytes(t reflect.Type) error {
-	if t != rawBytes && t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 && !ReadsText(t) {
+	if UnparsedBytes(t) {
 		return fmt.Errorf("%s is a named byte slice without encoding.TextUnmarshaler, so a document can't decode into it "+
 			"and a flag or env var would silently keep the text's own bytes; implement UnmarshalText", t)
 	}

@@ -49,7 +49,8 @@ type Client struct {
 	// Message Emitter
 	Emitter Emitter
 	// Chip
-	Chip chipingress.Client
+	Chip        chipingress.Client
+	chipEmitter Emitter
 
 	// domainEmitters are built when Config.ChipDomainEmittersEnabled is set and retrieved with ForDomain.
 	domainEmitters map[Domain]*domainEmitter
@@ -59,6 +60,9 @@ type Client struct {
 	TracerProvider        oteltrace.TracerProvider
 	MeterProvider         otelmetric.MeterProvider
 	MessageLoggerProvider otellog.LoggerProvider
+
+	baseResource *sdkresource.Resource
+	logExporter  sdklog.Exporter
 
 	// lazySigner allows updating the keystore after client initialization.
 	lazySigner *lazySigner
@@ -240,6 +244,7 @@ func NewGRPCClient(cfg Config, otlploggrpcNew otlploggrpcFactory) (_ *Client, er
 	var batchEmitterService *ChipIngressBatchEmitterService
 	var domainEmitters map[Domain]*domainEmitter
 	var chipIngressClient chipingress.Client = &chipingress.NoopClient{}
+	var chipIngressEmitter Emitter
 	lggr := cfg.ChipIngressLogger
 	if lggr == nil {
 		lggr = pkglogger.Nop()
@@ -302,7 +307,6 @@ func NewGRPCClient(cfg Config, otlploggrpcNew otlploggrpcFactory) (_ *Client, er
 			}
 		}()
 
-		var chipIngressEmitter Emitter
 		if cfg.ChipIngressBatchEmitterEnabled {
 			if cfg.ChipIngressLogger == nil {
 				return nil, errors.New("ChipIngressLogger is required when ChipIngressBatchEmitterEnabled is true")
@@ -342,11 +346,14 @@ func NewGRPCClient(cfg Config, otlploggrpcNew otlploggrpcFactory) (_ *Client, er
 		Meter:                 meter,
 		Emitter:               emitter,
 		Chip:                  chipIngressClient,
+		chipEmitter:           chipIngressEmitter,
 		domainEmitters:        domainEmitters,
 		LoggerProvider:        loggerProvider,
 		TracerProvider:        tracerProvider,
 		MeterProvider:         meterProvider,
 		MessageLoggerProvider: messageLoggerProvider,
+		baseResource:          baseResource,
+		logExporter:           sharedLogExporter,
 		lazySigner:            signer,
 		OnClose:               onClose,
 	}
@@ -773,13 +780,7 @@ func newMessageLoggerProviderOpts(cfg Config, baseResource *sdkresource.Resource
 		messageLogProcessor = sdklog.NewSimpleProcessor(sharedLogExporter)
 	}
 
-	messageAttributes := []attribute.KeyValue{
-		attribute.String(AttrKeyDataType, "custom_message"),
-	}
-	messageLoggerResource, err := sdkresource.Merge(
-		sdkresource.NewSchemaless(messageAttributes...),
-		baseResource,
-	)
+	messageLoggerResource, err := newMessageLoggerResource(baseResource)
 	if err != nil {
 		return nil, err
 	}

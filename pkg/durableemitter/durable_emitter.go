@@ -415,6 +415,12 @@ func (d *DurableEmitter) Emit(ctx context.Context, body []byte, attrKVs ...any) 
 		}
 
 		event.SetExtension("emitter", "DurableEmitter")
+		if schema, ok := attrs["beholder_data_schema"].(string); ok && schema != "" {
+			event.SetExtension("beholderdataschema", schema)
+		}
+		if destination, ok := attrs["beholderdestination"].(string); ok && destination != "" {
+			event.SetExtension("beholderdestination", destination)
+		}
 
 		eventPb, err := chipingress.EventToProto(event)
 		if err != nil {

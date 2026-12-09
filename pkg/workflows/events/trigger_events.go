@@ -2,7 +2,6 @@ package events
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -112,15 +111,27 @@ func EmitTriggerExecutionStarted(ctx context.Context, labeler custmsg.MessageEmi
 	}
 
 	const entity = "workflows.v2.TriggerExecutionStarted"
-	if err := beholder.GetEmitter().Emit(ctx, b,
-		"beholder_data_schema", "workflows.v2.trigger_execution_started", // required
-		"beholder_domain", "platform", // required
-		"beholder_entity", entity); err != nil { // required
-		return err
+	const schema = "workflows.v2.trigger_execution_started"
+	if durableemitter.GetGlobalEmitter() != nil {
+		if err := beholder.ChipIngressSink().Emit(ctx, b,
+			"beholder_data_schema", schema,
+			"beholder_domain", "platform",
+			"beholder_entity", entity); err != nil {
+			return err
+		}
+		return durableemitter.GlobalEmit(ctx, b,
+			"beholder_data_schema", schema,
+			"beholder_domain", "platform",
+			"beholder_entity", entity,
+			"beholderdestination", "beholder",
+			"source", "platform",
+			"type", entity)
 	}
 
-	err = durableemitter.GlobalEmit(ctx, b, "source", "platform", "type", entity)
-	if err != nil && !errors.Is(err, durableemitter.ErrNotInitialized) {
+	if err := beholder.GetEmitter().Emit(ctx, b,
+		"beholder_data_schema", schema,
+		"beholder_domain", "platform",
+		"beholder_entity", entity); err != nil {
 		return err
 	}
 	return nil

@@ -125,10 +125,13 @@ func Setup(
 		return nil, errors.New("logger is required for DurableEmitter")
 	}
 
-	var batchEmitter BatchEmitter
+	var deliveryEmitter BatchEmitter
 	if cfg.Delivery != nil {
-		batchEmitter = newDeliveryBatchEmitter(cfg.Delivery, cfg)
-	} else {
+		deliveryEmitter = newDeliveryBatchEmitter(cfg.Delivery, cfg)
+	}
+
+	var chipEmitter BatchEmitter
+	if cfg.Endpoint != "" {
 		auth, err := NewAuthHeaderProvider(cfg.Auth)
 		if err != nil {
 			return nil, fmt.Errorf("failed to build chip ingress auth: %w", err)
@@ -155,7 +158,19 @@ func Setup(
 			_ = batchChipClient.Close()
 			return nil, fmt.Errorf("failed to create batch client: %w", err)
 		}
-		batchEmitter = batchClient
+		chipEmitter = batchClient
+	}
+
+	var batchEmitter BatchEmitter
+	switch {
+	case deliveryEmitter != nil && chipEmitter != nil:
+		batchEmitter = newRoutedBatchEmitter(deliveryEmitter, chipEmitter)
+	case deliveryEmitter != nil:
+		batchEmitter = deliveryEmitter
+	case chipEmitter != nil:
+		batchEmitter = chipEmitter
+	default:
+		return nil, errors.New("durable emitter requires a delivery or chip ingress endpoint")
 	}
 
 	emitterCfg := DefaultConfig()

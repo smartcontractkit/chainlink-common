@@ -123,6 +123,7 @@ func EmitTriggerExecutionStarted(ctx context.Context, labeler custmsg.MessageEmi
 			"beholder_data_schema", schema,
 			"beholder_domain", "platform",
 			"beholder_entity", entity,
+			"beholderdestination", "beholder",
 			"source", "platform",
 			"type", entity)
 	}

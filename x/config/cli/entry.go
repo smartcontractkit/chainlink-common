@@ -19,11 +19,14 @@ import (
 type targetEntry interface {
 	binder() *Binder
 	command() *cobra.Command
+	namespace() string
 	keys() []leafKey
 	addKey(k leafKey)
 	undocumented() []string
 	addUndocumented(key string)
 	envVars(k leafKey) []string
+
+	addDocumentSources(s *documentSources, doc map[string]any)
 
 	// Only pointer sections on the way to a set field are allocated, so an untouched optional *struct stays nil for
 	// `required_without` and `excluded_with`.
@@ -54,8 +57,8 @@ type leafKey struct {
 	// one key, such as 16 and 0x10. Flags and env vars are already text, so they don't use it.
 	fileType reflect.Type
 
-	// tag is the field's own, so the type a config file is decoded into reads the value as the field does.
-	tag reflect.StructTag
+	// field is the field's own, so the type a config file is decoded into reads the value as the field does.
+	field reflect.StructField
 
 	// entries set values inside a map's entries, such as chains.<key>.rpc; each is the one that sets a whole entry.
 	entries []*entryLeaf
@@ -74,8 +77,8 @@ type typedEntry[T any] struct {
 	// ns, if set, is the first segment of every key.
 	ns string
 
-	// profiles run after the sources are decoded, given the leaves a source set.
-	profiles []func(supplied map[string]sourceLayer) error
+	// profiles run after the sources are decoded, given the leaves a source set and the sources' keys.
+	profiles []func(supplied map[string]sourceLayer, sources *sourceSet) error
 
 	// profileSelectors holds each registered profile's selector, so a new one overlapping its section fails Register:
 	// each profile rebuilds its whole section, so two on one section would drop each other's values.
@@ -88,6 +91,8 @@ func (e *typedEntry[T]) binder() *Binder { return e.b }
 
 func (e *typedEntry[T]) command() *cobra.Command { return e.cmd }
 
+func (e *typedEntry[T]) namespace() string { return e.ns }
+
 func (e *typedEntry[T]) keys() []leafKey { return e.leaves }
 
 func (e *typedEntry[T]) addKey(k leafKey) { e.leaves = append(e.leaves, k) }
@@ -98,10 +103,8 @@ func (e *typedEntry[T]) addUndocumented(key string) {
 	e.undocumentedKeys = append(e.undocumentedKeys, key)
 }
 
-var envVarReplacer = strings.NewReplacer(".", "_", "-", "_")
-
 func (e *typedEntry[T]) envVars(k leafKey) []string {
-	name := strings.ToUpper(envVarReplacer.Replace(k.key))
+	name := decode.EnvName(k.key)
 	if len(e.b.opts.Prefixes) == 0 {
 		return []string{name}
 	}
@@ -117,12 +120,18 @@ func (e *typedEntry[T]) envVars(k leafKey) []string {
 	return names
 }
 
+// sourcedValue is a value a source set, with the source it came from.
+type sourcedValue struct {
+	value  reflect.Value
+	source Source
+}
+
 // Highest precedence first. An env var parses as the flag would, so both accept the same input.
-func (e *typedEntry[T]) sources(k leafKey, cc commandConfig) ([]reflect.Value, error) {
-	var vals []reflect.Value
+func (e *typedEntry[T]) sources(k leafKey, cc commandConfig) ([]sourcedValue, error) {
+	var vals []sourcedValue
 	if k.flag != nil {
 		if k.flag.Changed {
-			vals = append(vals, k.value())
+			vals = append(vals, sourcedValue{k.value(), Source{SourceFlag, "--" + k.flagName}})
 		}
 
 		for _, name := range e.envVars(k) {
@@ -133,7 +142,7 @@ func (e *typedEntry[T]) sources(k leafKey, cc commandConfig) ([]reflect.Value, e
 					return nil, fmt.Errorf("invalid value %q for %s: %w", s, name, err)
 				}
 
-				vals = append(vals, val)
+				vals = append(vals, sourcedValue{val, Source{SourceEnv, name}})
 				break
 			}
 		}
@@ -145,7 +154,8 @@ func (e *typedEntry[T]) sources(k leafKey, cc commandConfig) ([]reflect.Value, e
 			return nil, err
 		}
 
-		vals = append(vals, val)
+		// Files are recorded as they are read, so only the value is needed here.
+		vals = append(vals, sourcedValue{val, Source{SourceFile, ""}})
 	}
 
 	return vals, nil
@@ -230,9 +240,14 @@ func (e *typedEntry[T]) decode(cc commandConfig) error {
 		if decode.MergesByKey(f.Type(), e.b.opts.Markup) {
 			// The struct's own entries first, then sources lowest precedence first, so the highest wins a key.
 			slices.Reverse(vals)
+			values := make([]reflect.Value, len(vals))
+			for i, sv := range vals {
+				values[i] = sv.value
+			}
+
 			t := f.Type()
 			supplied[k.key] = func(under reflect.Value) (reflect.Value, error) {
-				return decode.MergeMaps(t, append([]reflect.Value{under}, vals...)...), nil
+				return decode.MergeMaps(t, append([]reflect.Value{under}, values...)...), nil
 			}
 			v, err := supplied[k.key](f)
 			if err != nil {
@@ -240,14 +255,22 @@ func (e *typedEntry[T]) decode(cc commandConfig) error {
 			}
 
 			f.Set(v)
+			for _, sv := range vals {
+				if sv.source.Kind != SourceFile {
+					recordMapSources(k.key, sv.value, sv.source, cc.sources)
+				}
+			}
 		} else {
 			supplied[k.key] = nil
-			f.Set(vals[0])
+			f.Set(vals[0].value)
+			if vals[0].source.Kind != SourceFile {
+				cc.sources.record(fieldPath(k.key), vals[0].source)
+			}
 		}
 	}
 
 	for _, apply := range e.profiles {
-		if err := apply(supplied); err != nil {
+		if err := apply(supplied, cc.sources); err != nil {
 			return err
 		}
 	}

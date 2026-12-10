@@ -203,7 +203,7 @@ func (c *HealthChecker) update(ctx context.Context) {
 			}
 
 			// report metrics to prometheus
-			c.cfg.SetStatus(ctx, name, value)
+			c.setStatus(ctx, name, value)
 		}
 	}
 	c.cfg.AddUptime(ctx, interval)
@@ -215,6 +215,16 @@ func (c *HealthChecker) update(ctx context.Context) {
 	defer c.stateMu.Unlock()
 	maps.Copy(c.ready, ready)
 	maps.Copy(c.healthy, healthy)
+}
+
+// setStatus reports the status of a service, unless it was unregistered while it was checked.
+// Without this, a check that ends after Unregister would report the deleted status again.
+func (c *HealthChecker) setStatus(ctx context.Context, name string, value int) {
+	c.servicesMu.RLock()
+	defer c.servicesMu.RUnlock()
+	if _, ok := c.services[name]; ok {
+		c.cfg.SetStatus(ctx, name, value)
+	}
 }
 
 // Register a service for health checks.

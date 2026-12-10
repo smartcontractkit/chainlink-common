@@ -98,7 +98,7 @@ func everySource(flag []string, env, file string) []sourceCase {
 func writeConfig(t *testing.T, contents string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "config."+testOptions.Markup.Extension())
+	path := filepath.Join(t.TempDir(), "config."+testOptions.Markup.Extensions()[0])
 	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 	return path
 }

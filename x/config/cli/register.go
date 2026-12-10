@@ -31,7 +31,7 @@ func bindLeafFlag(entry targetEntry, m fieldMeta, doc string) (leafKey, error) {
 		goPath:   m.goPath,
 		goType:   m.field.Type,
 		fileType: fileType,
-		tag:      m.field.Tag,
+		field:    m.field,
 		required: isRequired(m.field),
 	}
 	// pflag panics on a redefinition.
@@ -196,6 +196,32 @@ func textOf(v reflect.Value) string {
 	}
 
 	return cannotDisplay
+}
+
+// keyText names a map key in a source path. Unlike textOf, which shows one placeholder for every type that only
+// unmarshals text, it tells such keys apart.
+func keyText(v reflect.Value) string {
+	if text, ok := marshalText(v); ok {
+		return text
+	}
+
+	switch {
+	case v.Type() == durationType:
+		return time.Duration(v.Int()).String()
+	case v.CanInt():
+		return strconv.FormatInt(v.Int(), 10)
+	case v.CanUint():
+		return strconv.FormatUint(v.Uint(), 10)
+	case v.CanFloat():
+		return strconv.FormatFloat(v.Float(), 'g', -1, v.Type().Bits())
+	case v.Kind() == reflect.Bool:
+		return strconv.FormatBool(v.Bool())
+	case v.Kind() == reflect.String:
+		return v.String()
+	}
+
+	// A type with no kind form, such as a struct that only unmarshals text.
+	return fmt.Sprintf("%#v", v.Interface())
 }
 
 // Copied somewhere addressable first, so a pointer-receiver MarshalText is reachable.

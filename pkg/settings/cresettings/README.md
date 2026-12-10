@@ -80,6 +80,10 @@ flowchart
         GatewayHTTPActionMtlsConcurrencyLimit([GatewayHTTPActionMtlsConcurrencyLimit]):::resource
         GatewayHTTPActionOutboundConcurrencyLimit([GatewayHTTPActionOutboundConcurrencyLimit]):::resource
         GatewayHTTPActionOutboundPerNodeConcurrencyLimit([GatewayHTTPActionOutboundPerNodeConcurrencyLimit]):::resource
+        GatewayHTTPActionResponseSizeLimit{{GatewayHTTPActionResponseSizeLimit}}:::bound
+        GatewayHTTPActionCacheSizeLimit{{GatewayHTTPActionCacheSizeLimit}}:::bound
+        GatewayHTTPActionCacheEntrySizeLimit{{GatewayHTTPActionCacheEntrySizeLimit}}:::bound
+        GatewayHTTPActionCacheEntryLimit{{GatewayHTTPActionCacheEntryLimit}}:::bound
     end
 %%    TODO unused
 %%    PerOrg.ZeroBalancePruningTimeout
@@ -128,6 +132,8 @@ flowchart
     subgraph host.NewModule
         PerWorkflow.WASMCompressedBinarySizeLimit{{PerWorkflow.WASMCompressedBinarySizeLimit}}:::bound
         WASMPollOneoffSubscriptionLimit{{WASMPollOneoffSubscriptionLimit}}:::bound
+        PerWorkflow.CapabilityAwaitBatchLimit{{PerWorkflow.CapabilityAwaitBatchLimit}}:::bound
+        PerWorkflow.SecretsAwaitBatchLimit{{PerWorkflow.SecretsAwaitBatchLimit}}:::bound
     end
 
     subgraph syncer.ContractWorkflowSource.ListWorkflowMetadata

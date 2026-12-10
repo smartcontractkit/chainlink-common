@@ -59,7 +59,7 @@ func CapabilityLogKVs(capAttrsFn func() []attribute.KeyValue) []any {
 	for _, attr := range capAttrsFn() {
 		switch string(attr.Key) {
 		case LabelChainID, LabelNetworkNameFull:
-			kvs = append(kvs, string(attr.Key), attr.Value.Emit())
+			kvs = append(kvs, string(attr.Key), attr.Value.AsInterface())
 		}
 	}
 	return kvs

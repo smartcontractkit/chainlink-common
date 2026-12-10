@@ -54,7 +54,12 @@ type Response struct {
 	WorkflowExecutionID string
 	SeqNum              int
 	Timestamp           int64
-	Err                 error
+
+	// Cached is true when the store answered from a timestamp it already holds,
+	// without waiting for a new OCR round.
+	Cached bool
+
+	Err error
 }
 
 func (r Response) RequestID() string {

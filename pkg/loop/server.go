@@ -218,10 +218,15 @@ func (s *Server) start(opts ...ServerOpt) error {
 				AuthHeadersTTL:   s.EnvConfig.TelemetryAuthHeadersTTL,
 				AuthPublicKeyHex: s.EnvConfig.TelemetryAuthPubKeyHex,
 			},
-			RetransmitEnabled: false, // LOOP plugins do not run the retransmit loop; the host process handles it.
-			EmitterConfig:     &emitterCfg,
-			Meter:             meter,
-			TracerProvider:    tracerProvider,
+			// Same attribute source the beholder client uses: the host's
+			// [Telemetry.ResourceAttributes], delivered via env. The whitelisted
+			// subset travels as chainlink-resource-* gRPC metadata and chip ingress
+			// stamps it onto every produced record as resource_<key> Kafka headers.
+			ResourceAttributes: s.EnvConfig.TelemetryAttributes,
+			RetransmitEnabled:  false, // LOOP plugins do not run the retransmit loop; the host process handles it.
+			EmitterConfig:      &emitterCfg,
+			Meter:              meter,
+			TracerProvider:     tracerProvider,
 		}
 		store := durableemitter.NewPgDurableEventStore(s.DataSource)
 		var err error

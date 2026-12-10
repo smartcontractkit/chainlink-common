@@ -18,6 +18,7 @@ type moduleMetrics interface {
 	RecordExecution(ctx context.Context, stats executionStats)
 	RecordResponseSize(ctx context.Context, sizeBytes int64)
 	IncResponseOverLimit(ctx context.Context, enforced bool)
+	IncResponseBufferTooSmall(ctx context.Context, function string)
 }
 
 type executionStats struct {
@@ -39,6 +40,7 @@ type moduleMetricsImpl struct {
 	runDuration               metric.Int64Histogram
 	responseSize              metric.Int64Histogram
 	responseOverLimit         metric.Int64Counter
+	responseBufferTooSmall    metric.Int64Counter
 }
 
 var _ moduleMetrics = &moduleMetricsImpl{}
@@ -116,6 +118,13 @@ func newModuleMetrics() (moduleMetrics, error) {
 		return nil, err
 	}
 
+	responseBufferTooSmall, err := meter.Int64Counter("platform_wasm_host_response_buffer_too_small_total",
+		metric.WithDescription("number of host call responses that did not fit in the wasm guest's response buffer, by host function"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	return &moduleMetricsImpl{
 		hostFnPanicRecoveredCount: hostFnPanicRecoveredTotal,
 		hostCallDuration:          hostCallDuration,
@@ -124,6 +133,7 @@ func newModuleMetrics() (moduleMetrics, error) {
 		runDuration:               runDuration,
 		responseSize:              responseSize,
 		responseOverLimit:         responseOverLimit,
+		responseBufferTooSmall:    responseBufferTooSmall,
 	}, nil
 }
 
@@ -152,4 +162,8 @@ func (m *moduleMetricsImpl) RecordResponseSize(ctx context.Context, sizeBytes in
 
 func (m *moduleMetricsImpl) IncResponseOverLimit(ctx context.Context, enforced bool) {
 	m.responseOverLimit.Add(ctx, 1, metric.WithAttributes(attribute.Bool("enforced", enforced)))
+}
+
+func (m *moduleMetricsImpl) IncResponseBufferTooSmall(ctx context.Context, function string) {
+	m.responseBufferTooSmall.Add(ctx, 1, metric.WithAttributes(attribute.String("function", function)))
 }

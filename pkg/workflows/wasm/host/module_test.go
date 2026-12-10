@@ -361,6 +361,7 @@ type fakeModuleMetrics struct {
 	executions                []executionStats
 	responseSizes             []int64
 	responsesOverLimit        map[bool]int
+	responseBufferTooSmall    map[string]int
 }
 
 func (f *fakeModuleMetrics) RecordResponseSize(_ context.Context, sizeBytes int64) {
@@ -372,6 +373,13 @@ func (f *fakeModuleMetrics) IncResponseOverLimit(_ context.Context, enforced boo
 		f.responsesOverLimit = map[bool]int{}
 	}
 	f.responsesOverLimit[enforced]++
+}
+
+func (f *fakeModuleMetrics) IncResponseBufferTooSmall(_ context.Context, function string) {
+	if f.responseBufferTooSmall == nil {
+		f.responseBufferTooSmall = map[string]int{}
+	}
+	f.responseBufferTooSmall[function]++
 }
 
 func (f *fakeModuleMetrics) IncHostFnPanicRecovered() {

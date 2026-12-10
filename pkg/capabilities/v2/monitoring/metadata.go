@@ -47,6 +47,24 @@ func workflowName(metadata capabilities.RequestMetadata) string {
 	return string(bytes)
 }
 
+// CapabilityLogKVs returns the capability-scoped structured log fields added by generated
+// server code to every lifecycle log line. It picks the chain ID and the full network name
+// out of the capability metric labels, so a line can be filtered by chain. The other
+// capability labels are left out because they are determined by these two.
+func CapabilityLogKVs(capAttrsFn func() []attribute.KeyValue) []any {
+	if capAttrsFn == nil {
+		return nil
+	}
+	var kvs []any
+	for _, attr := range capAttrsFn() {
+		switch string(attr.Key) {
+		case LabelChainID, LabelNetworkNameFull:
+			kvs = append(kvs, string(attr.Key), attr.Value.Emit())
+		}
+	}
+	return kvs
+}
+
 // ActionMetricAttributes combines capability, request, and optional per-input metric labels.
 func ActionMetricAttributes(method string, metadata capabilities.RequestMetadata, capAttrsFn func() []attribute.KeyValue, extra []attribute.KeyValue) []attribute.KeyValue {
 	var capAttrs []attribute.KeyValue

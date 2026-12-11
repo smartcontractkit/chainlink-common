@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"runtime"
 	"sync"
@@ -106,15 +107,7 @@ func (c *callbackCounter) callback(i int) func(error) {
 func (c *callbackCounter) snapshot() (map[int]int, map[int]error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	counts := make(map[int]int, len(c.counts))
-	errs := make(map[int]error, len(c.errs))
-	for k, v := range c.counts {
-		counts[k] = v
-	}
-	for k, v := range c.errs {
-		errs[k] = v
-	}
-	return counts, errs
+	return maps.Clone(c.counts), maps.Clone(c.errs)
 }
 
 func TestDomainEmitter_ServerDown(t *testing.T) {

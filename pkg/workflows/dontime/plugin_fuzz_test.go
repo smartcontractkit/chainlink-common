@@ -59,7 +59,7 @@ type fuzzRound struct {
 
 func parseRequestIDs(ids string) []string {
 	var out []string
-	for _, id := range strings.Split(strings.ToValidUTF8(ids, "?"), ",") {
+	for id := range strings.SplitSeq(strings.ToValidUTF8(ids, "?"), ",") {
 		if id != "" {
 			out = append(out, id)
 		}

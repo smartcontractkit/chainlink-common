@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/scheduler/workflow"
+	"github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/scheduler/workflowscheduler"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
@@ -21,15 +21,11 @@ import (
 var _ = emptypb.Empty{}
 
 type SchedulerCapability interface {
-	Schedule(ctx context.Context, metadata capabilities.RequestMetadata, input *workflow.ScheduleRequest) (*capabilities.ResponseAndMetadata[*workflow.ScheduleResponse], caperrors.Error)
+	Schedule(ctx context.Context, metadata capabilities.RequestMetadata, input *workflowscheduler.ScheduleRequest) (*capabilities.ResponseAndMetadata[*workflowscheduler.ScheduleReply], caperrors.Error)
 
-	Cancel(ctx context.Context, metadata capabilities.RequestMetadata, input *workflow.CancelRequest) (*capabilities.ResponseAndMetadata[*workflow.CancelResponse], caperrors.Error)
+	Cancel(ctx context.Context, metadata capabilities.RequestMetadata, input *workflowscheduler.CancelRequest) (*capabilities.ResponseAndMetadata[*workflowscheduler.CancelReply], caperrors.Error)
 
-	Complete(ctx context.Context, metadata capabilities.RequestMetadata, input *workflow.CompleteRequest) (*capabilities.ResponseAndMetadata[*workflow.CompleteResponse], caperrors.Error)
-
-	RegisterOnSchedule(ctx context.Context, triggerID string, metadata capabilities.RequestMetadata, input *workflow.Config) (<-chan capabilities.TriggerAndId[*workflow.Payload], caperrors.Error)
-	UnregisterOnSchedule(ctx context.Context, triggerID string, metadata capabilities.RequestMetadata, input *workflow.Config) caperrors.Error
-	AckEvent(ctx context.Context, triggerId string, eventId string, method string) caperrors.Error
+	MarkSuccess(ctx context.Context, metadata capabilities.RequestMetadata, input *workflowscheduler.MarkSuccessRequest) (*capabilities.ResponseAndMetadata[*workflowscheduler.MarkSuccessReply], caperrors.Error)
 
 	Start(ctx context.Context) error
 	Close() error
@@ -115,38 +111,15 @@ var _ capabilities.ExecutableAndTriggerCapability = (*schedulerCapability)(nil)
 const SchedulerID = "workflow-scheduler@1.0.0"
 
 func (c *schedulerCapability) RegisterTrigger(ctx context.Context, request capabilities.TriggerRegistrationRequest) (<-chan capabilities.TriggerResponse, error) {
-	ctx = request.Metadata.ContextWithCRE(ctx)
-	switch request.Method {
-	case "OnSchedule":
-		input := &workflow.Config{}
-		return capabilities.RegisterTrigger(ctx, c.stopCh, "workflow-scheduler@1.0.0", request, input, c.SchedulerCapability.RegisterOnSchedule)
-	default:
-		return nil, fmt.Errorf("trigger %s not found", request.Method)
-	}
+	return nil, fmt.Errorf("trigger %s not found", request.Method)
 }
 
 func (c *schedulerCapability) UnregisterTrigger(ctx context.Context, request capabilities.TriggerRegistrationRequest) error {
-	ctx = request.Metadata.ContextWithCRE(ctx)
-	switch request.Method {
-	case "OnSchedule":
-		input := &workflow.Config{}
-		_, err := capabilities.FromValueOrAny(request.Config, request.Payload, input)
-		if err != nil {
-			return err
-		}
-		return c.SchedulerCapability.UnregisterOnSchedule(ctx, request.TriggerID, request.Metadata, input)
-	default:
-		return fmt.Errorf("method %s not found", request.Method)
-	}
+	return fmt.Errorf("trigger %s not found", request.Method)
 }
 
 func (c *schedulerCapability) AckEvent(ctx context.Context, triggerId string, eventId string, method string) error {
-	switch method {
-	case "OnSchedule":
-		return c.SchedulerCapability.AckEvent(ctx, triggerId, eventId, method)
-	default:
-		return fmt.Errorf("trigger %s not found", method)
-	}
+	return fmt.Errorf("trigger %s not found", method)
 }
 
 func (c *schedulerCapability) RegisterToWorkflow(ctx context.Context, request capabilities.RegisterToWorkflowRequest) error {
@@ -162,9 +135,9 @@ func (c *schedulerCapability) Execute(ctx context.Context, request capabilities.
 	ctx = request.Metadata.ContextWithCRE(ctx)
 	switch request.Method {
 	case "Schedule":
-		input := &workflow.ScheduleRequest{}
+		input := &workflowscheduler.ScheduleRequest{}
 		config := &emptypb.Empty{}
-		wrapped := func(ctx context.Context, metadata capabilities.RequestMetadata, input *workflow.ScheduleRequest, _ *emptypb.Empty) (*workflow.ScheduleResponse, capabilities.ResponseMetadata, *capabilities.OCRAttestation, error) {
+		wrapped := func(ctx context.Context, metadata capabilities.RequestMetadata, input *workflowscheduler.ScheduleRequest, _ *emptypb.Empty) (*workflowscheduler.ScheduleReply, capabilities.ResponseMetadata, *capabilities.OCRAttestation, error) {
 			output, err := c.SchedulerCapability.Schedule(ctx, metadata, input)
 			if err != nil {
 				return nil, capabilities.ResponseMetadata{}, nil, err
@@ -176,9 +149,9 @@ func (c *schedulerCapability) Execute(ctx context.Context, request capabilities.
 		}
 		return capabilities.Execute(ctx, request, input, config, wrapped)
 	case "Cancel":
-		input := &workflow.CancelRequest{}
+		input := &workflowscheduler.CancelRequest{}
 		config := &emptypb.Empty{}
-		wrapped := func(ctx context.Context, metadata capabilities.RequestMetadata, input *workflow.CancelRequest, _ *emptypb.Empty) (*workflow.CancelResponse, capabilities.ResponseMetadata, *capabilities.OCRAttestation, error) {
+		wrapped := func(ctx context.Context, metadata capabilities.RequestMetadata, input *workflowscheduler.CancelRequest, _ *emptypb.Empty) (*workflowscheduler.CancelReply, capabilities.ResponseMetadata, *capabilities.OCRAttestation, error) {
 			output, err := c.SchedulerCapability.Cancel(ctx, metadata, input)
 			if err != nil {
 				return nil, capabilities.ResponseMetadata{}, nil, err
@@ -189,16 +162,16 @@ func (c *schedulerCapability) Execute(ctx context.Context, request capabilities.
 			return output.Response, output.ResponseMetadata, output.OCRAttestation, err
 		}
 		return capabilities.Execute(ctx, request, input, config, wrapped)
-	case "Complete":
-		input := &workflow.CompleteRequest{}
+	case "MarkSuccess":
+		input := &workflowscheduler.MarkSuccessRequest{}
 		config := &emptypb.Empty{}
-		wrapped := func(ctx context.Context, metadata capabilities.RequestMetadata, input *workflow.CompleteRequest, _ *emptypb.Empty) (*workflow.CompleteResponse, capabilities.ResponseMetadata, *capabilities.OCRAttestation, error) {
-			output, err := c.SchedulerCapability.Complete(ctx, metadata, input)
+		wrapped := func(ctx context.Context, metadata capabilities.RequestMetadata, input *workflowscheduler.MarkSuccessRequest, _ *emptypb.Empty) (*workflowscheduler.MarkSuccessReply, capabilities.ResponseMetadata, *capabilities.OCRAttestation, error) {
+			output, err := c.SchedulerCapability.MarkSuccess(ctx, metadata, input)
 			if err != nil {
 				return nil, capabilities.ResponseMetadata{}, nil, err
 			}
 			if output == nil {
-				return nil, capabilities.ResponseMetadata{}, nil, fmt.Errorf("output and error is nil for method Complete(..) (if output is nil error must be present)")
+				return nil, capabilities.ResponseMetadata{}, nil, fmt.Errorf("output and error is nil for method MarkSuccess(..) (if output is nil error must be present)")
 			}
 			return output.Response, output.ResponseMetadata, output.OCRAttestation, err
 		}

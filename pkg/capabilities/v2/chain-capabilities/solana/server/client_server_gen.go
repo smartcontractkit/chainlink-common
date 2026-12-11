@@ -190,6 +190,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetAccountInfoWithOpts"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -222,6 +223,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetBalance"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -254,6 +256,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetBlock"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -286,6 +289,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetFeeForMessage"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -318,6 +322,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetMultipleAccountsWithOpts"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -350,6 +355,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetProgramAccounts"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -382,6 +388,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetSignatureStatuses"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -414,6 +421,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetSlotHeight"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -446,6 +454,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "GetTransaction"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)
@@ -478,6 +487,7 @@ func (c *clientCapability) Execute(ctx context.Context, request capabilities.Cap
 			tsStart := time.Now()
 			mc := c.ClientCapability.MonitoringContext()
 			logKvs := append([]any{"method", "WriteReport"}, capmon.RequestLogKVs(metadata)...)
+			logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
 			var metricAttrs []attribute.KeyValue
 			if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
 				logKvs = append(logKvs, labeled.LogKVs()...)

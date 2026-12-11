@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796921774855,
+  "lastUpdate": 1796949889269,
   "repoUrl": "https://github.com/smartcontractkit/chainlink-common",
   "entries": {
     "Benchmark": [
@@ -67380,6 +67380,66 @@ window.BENCHMARK_DATA = {
             "value": 150782,
             "unit": "ns/op",
             "extra": "7432 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "177363085+pkcll@users.noreply.github.com",
+            "name": "Pavel",
+            "username": "pkcll"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8f1678f77751d6b63273e70e08030b69b320df61",
+          "message": "feat(durableemitter): pass resource attributes to the chip ingress client (#2599)\n\nSetup now forwards SetupConfig.ResourceAttributes to the chip ingress\nclient via chipingress.WithResourceAttributeHeaders — the same opt the\nbeholder client uses — so records produced from durable emitter requests\ncarry the resource_* Kafka headers (resource_node_id, resource_host.name,\n...) like beholder-client traffic does. LOOP servers seed it from\nEnvConfig.TelemetryAttributes, the same [Telemetry.ResourceAttributes]\nsource the beholder client reads.",
+          "timestamp": "2026-12-11T00:33:04Z",
+          "tree_id": "b088e8ef08a360ea898c08659c958f855e544ecc",
+          "url": "https://github.com/smartcontractkit/chainlink-common/commit/8f1678f77751d6b63273e70e08030b69b320df61"
+        },
+        "date": 1796949886246,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkKeystore_Sign/nop/in-process",
+            "value": 349.9,
+            "unit": "ns/op",
+            "extra": "3405880 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/nop/out-of-process",
+            "value": 103323,
+            "unit": "ns/op",
+            "extra": "10000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/in-process",
+            "value": 406.4,
+            "unit": "ns/op",
+            "extra": "3050572 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/out-of-process",
+            "value": 103213,
+            "unit": "ns/op",
+            "extra": "10000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/in-process",
+            "value": 25605,
+            "unit": "ns/op",
+            "extra": "46873 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/out-of-process",
+            "value": 151482,
+            "unit": "ns/op",
+            "extra": "7870 times\n4 procs"
           }
         ]
       }

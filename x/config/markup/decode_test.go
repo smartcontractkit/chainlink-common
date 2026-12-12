@@ -1,6 +1,7 @@
 package markup_test
 
 import (
+	"encoding/hex"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -81,4 +82,35 @@ func TestDecodeErrors(t *testing.T) {
 		require.EqualError(t, markup.Decode(lang, "", nil, decodeConfig{}), "target must be a non-nil pointer to struct")
 		assert.ErrorIs(t, markup.Decode(nil, "", nil, &decodeConfig{}), markup.Err)
 	})
+
+	t.Run("named byte slices", func(t *testing.T) {
+		err := markup.Decode(tomlmarkup.New(), "", []byte("Addr = '0xabcd'\n"), &rawBytesConfig{})
+		require.ErrorContains(t, err, "rawAddress")
+
+		var c rawBytesConfig
+		require.NoError(t, markup.Decode(yamlmarkup.New(), "yaml", []byte("Addr: [171, 205]\n"), &c))
+		assert.Equal(t, rawAddress{0xab, 0xcd}, c.Addr)
+
+		var h textBytesConfig
+		require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("Addr = 'abcd'\n"), &h))
+		assert.Equal(t, textAddress{0xab, 0xcd}, h.Addr)
+	})
+}
+
+type rawAddress []byte
+
+type rawBytesConfig struct {
+	Addr rawAddress
+}
+
+type textAddress []byte
+
+func (a *textAddress) UnmarshalText(text []byte) error {
+	d, err := hex.DecodeString(string(text))
+	*a = d
+	return err
+}
+
+type textBytesConfig struct {
+	Addr textAddress
 }

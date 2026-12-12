@@ -154,6 +154,11 @@ the markup's to decode. With the TOML markup in the example above, for instance,
 does not fill an `int`, `300` does not fit an `int8`, and neither a `time.Duration` nor a `[]byte`
 takes a string.
 
+Only `[]byte` itself takes raw text: a flag or env var would otherwise silently keep the text's
+own bytes. A named byte-slice type without `UnmarshalText` therefore gets no flag. Whether its
+config-file form exists is the markup's to say — under YAML it reads `[171, 205]`, under TOML a
+string is refused.
+
 ## Where to look
 
 - [`Options`](options.go): env var prefixes, base config, default config path.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -94,6 +95,22 @@ func TestRegisterRejectsAnExistingConfigFlag(t *testing.T) {
 			root := newRoot(t)
 			define(root)
 			require.ErrorContains(t, newBinder(t, testOptions).Register(root, &BasicConfig{}), "flag --config is already defined on app")
+		})
+	}
+}
+
+// A JSON-only byte-slice type may decode from a markup's files, but a flag or env var would keep the text's own
+// bytes, so it gets neither under any markup.
+func TestJSONOnlyByteSlicesGetNoFlag(t *testing.T) {
+	type jsonConfig struct{ Raw json.RawMessage }
+
+	for name, opts := range map[string]Options{
+		"yaml": {Markup: yamlmarkup.New(), Prefixes: []string{"TEST"}},
+		"toml": {Markup: tomlmarkup.New(), Prefixes: []string{"TEST"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			flags := flagsOf(t, &jsonConfig{}, opts)
+			assert.Nil(t, flags.Lookup("raw"))
 		})
 	}
 }

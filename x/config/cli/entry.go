@@ -165,7 +165,7 @@ func (e *typedEntry[T]) validate() error {
 	root := commentparsing.DerefType(reflect.TypeFor[T]())
 	err := decode.NewValidator(e.b.opts.Markup).Struct(e.dst)
 	fieldErrs, ok := errors.AsType[validator.ValidationErrors](err)
-	if !ok {
+	if err != nil && !ok {
 		return err
 	}
 
@@ -174,23 +174,66 @@ func (e *typedEntry[T]) validate() error {
 		leaves[strings.Join(k.goPath, ".")] = k
 	}
 
-	errs := make([]error, len(fieldErrs))
-	for i, fe := range fieldErrs {
-		errs[i] = decode.RuleError(e.b.opts.Markup, e.ns, root, fe)
-		// StructNamespace starts with the root struct's type name, which goPath doesn't hold.
-		_, goKey, _ := strings.Cut(fe.StructNamespace(), ".")
-		if k, ok := leaves[goKey]; ok {
-			var sources []string
-			if k.flag != nil {
-				sources = append([]string{"--" + k.flagName}, e.envVars(k)...)
+	if len(fieldErrs) > 0 {
+		// A tag failure can leave a value ValidateConfig can't read, so the tags are checked first.
+		errs := make([]error, len(fieldErrs))
+		for i, fe := range fieldErrs {
+			errs[i] = decode.RuleError(e.b.opts.Markup, e.ns, root, fe)
+			// StructNamespace starts with the root struct's type name, which goPath doesn't hold.
+			_, goKey, _ := strings.Cut(fe.StructNamespace(), ".")
+			if k, ok := leaves[goKey]; ok {
+				errs[i] = fmt.Errorf("%w; set it with %s", errs[i], strings.Join(e.setBy(k), ", "))
 			}
-
-			sources = append(sources, strings.Join(k.fileKey, ".")+" in a config file")
-			errs[i] = fmt.Errorf("%w; set it with %s", errs[i], strings.Join(sources, ", "))
 		}
+
+		return errors.Join(errs...)
+	}
+
+	var errs []error
+	for _, ve := range decode.ValidatedErrors(e.b.opts.Markup, e.ns, reflect.ValueOf(e.dst).Elem()) {
+		errs = append(errs, e.validatedError(ve))
 	}
 
 	return errors.Join(errs...)
+}
+
+func (e *typedEntry[T]) validatedError(ve decode.ValidatedError) error {
+	key := strings.Join(ve.Key, ".")
+	if key == "" {
+		return ve.Err
+	}
+
+	if k, ok := e.owningLeaf(ve.Key); ok {
+		return fmt.Errorf("%s: %w; set it with %s", key, ve.Err, strings.Join(e.setBy(k), ", "))
+	}
+
+	return fmt.Errorf("%s: %w", key, ve.Err)
+}
+
+// setBy names every way a leaf is set, as a tag error's do.
+func (e *typedEntry[T]) setBy(k leafKey) []string {
+	var sources []string
+	if k.flag != nil {
+		sources = append([]string{"--" + k.flagName}, e.envVars(k)...)
+	}
+
+	return append(sources, strings.Join(k.fileKey, ".")+" in a config file")
+}
+
+func (e *typedEntry[T]) owningLeaf(key []string) (leafKey, bool) {
+	best := -1
+	for i, k := range e.leaves {
+		if len(k.fileKey) <= len(key) && slices.Equal(k.fileKey, key[:len(k.fileKey)]) &&
+			(best < 0 || len(e.leaves[best].fileKey) < len(k.fileKey)) {
+			best = i
+		}
+	}
+
+	if best < 0 {
+		return leafKey{}, false
+	}
+
+	return e.leaves[best], true
 }
 
 // sourceLayer puts a map's source values over under, key by key, since maps merge by key at every source. A value that

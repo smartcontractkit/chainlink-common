@@ -1,12 +1,16 @@
 package decode
 
 import (
+	"encoding"
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
+
+	"github.com/smartcontractkit/chainlink-common/pkg/config"
 )
 
 // flattenedMarker names an embedded field the markup flattens, so configKey can drop its segment. It can be any string
@@ -74,9 +78,117 @@ func parentType(root reflect.Type, structNS string) reflect.Type {
 	return t
 }
 
+type ValidatedError struct {
+	Key []string
+	Err error
+}
+
+// ValidatedErrors calls ValidateConfig on every value in v that implements pkg/config.Validated. Each failure is
+// named by the value's config key, which namespace, if set, starts. A value is called once however it is reached,
+// and values are checked inside a Validated one.
+func ValidatedErrors(lang Markup, namespace string, v reflect.Value) []ValidatedError {
+	var out []ValidatedError
+	if namespace != "" {
+		validatedErrors(true, []string{namespace}, v, lang, &out)
+	} else {
+		validatedErrors(true, nil, v, lang, &out)
+	}
+
+	return out
+}
+
+func validatedErrors(checkInterface bool, path []string, v reflect.Value, lang Markup, out *[]ValidatedError) {
+	if checkInterface && v.CanInterface() {
+		if vc, ok := v.Interface().(config.Validated); ok {
+			if err := vc.ValidateConfig(); err != nil {
+				*out = append(*out, ValidatedError{slices.Clone(path), err})
+			}
+		} else if v.CanAddr() {
+			if vc, ok := v.Addr().Interface().(config.Validated); ok {
+				if err := vc.ValidateConfig(); err != nil {
+					*out = append(*out, ValidatedError{slices.Clone(path), err})
+				}
+			}
+		}
+	}
+
+	t := v.Type()
+	if t.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return
+		}
+
+		v, t = v.Elem(), t.Elem()
+	}
+
+	switch t.Kind() {
+	case reflect.Struct:
+		for i := range t.NumField() {
+			f := t.Field(i)
+			key, read, err := lang.Key(f)
+			// The markup's decoder never reads it, so no key of ours may either.
+			if err != nil || !read || (!f.IsExported() && key != "") {
+				continue
+			}
+
+			fv := v.Field(i)
+			if fv.Kind() == reflect.Pointer && fv.IsNil() {
+				continue
+			}
+
+			child := path
+			if key != "" {
+				child = append(slices.Clone(path), key)
+			}
+
+			// An anonymous field's methods are promoted to its parent, so the parent's check covers it.
+			validatedErrors(!f.Anonymous, child, fv, lang, out)
+		}
+	case reflect.Map:
+		for iter := v.MapRange(); iter.Next(); {
+			mv := iter.Value()
+			if mv.Kind() == reflect.Pointer && mv.IsNil() {
+				continue
+			}
+
+			// A map value has no address of its own, so a validator on a pointer of one is checked on a copy that has one.
+			pv := reflect.New(mv.Type())
+			pv.Elem().Set(mv)
+			validatedErrors(true, append(slices.Clone(path), keyText(iter.Key())), pv.Elem(), lang, out)
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			iv := v.Index(i)
+			if iv.Kind() == reflect.Pointer && iv.IsNil() {
+				continue
+			}
+
+			validatedErrors(true, append(slices.Clone(path), strconv.Itoa(i)), iv, lang, out)
+		}
+	}
+}
+
+// keyText names a map key in a config key. A map's key has no address, so it is copied to one, and fmt's %v alone
+// misses a pointer-receiver marshaller.
+func keyText(v reflect.Value) string {
+	if !v.CanAddr() {
+		pv := reflect.New(v.Type())
+		pv.Elem().Set(v)
+		v = pv.Elem()
+	}
+
+	if m, ok := v.Addr().Interface().(encoding.TextMarshaler); ok {
+		if text, err := m.MarshalText(); err == nil {
+			return string(text)
+		}
+	}
+
+	return fmt.Sprintf("%v", v)
+}
+
 var indexReplacer = strings.NewReplacer("[", ".", "]", "")
 
-// List indices and map keys become segments, as chainlink-common's pkg/config.Validate names them: Nodes.1.Name.
+// List indices and map keys become segments, as pkg/config.Validate names them: Nodes.1.Name.
 func configKey(namespace, ns string) string {
 	_, ns, _ = strings.Cut(ns, ".")
 	if namespace != "" {

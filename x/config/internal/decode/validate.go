@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
+
+	"github.com/smartcontractkit/chainlink-common/pkg/config"
 )
 
 // flattenedMarker names an embedded field the markup flattens, so configKey can drop its segment. It can be any string
@@ -74,9 +77,103 @@ func parentType(root reflect.Type, structNS string) reflect.Type {
 	return t
 }
 
+type ValidatedError struct {
+	Key []string
+	Err error
+}
+
+// ValidatedErrors calls ValidateConfig on every value in v that implements pkg/config.Validated. Each failure is
+// named by the value's config key, which namespace, if set, starts. It walks like pkg/config.Validate, which names
+// the same failures by Go path instead, and like it, a method promoted through an anonymous embed that is absent
+// panics when called; such types want a pointer receiver.
+func ValidatedErrors(lang Markup, namespace string, v reflect.Value) []ValidatedError {
+	var out []ValidatedError
+	if namespace != "" {
+		validatedErrors(true, []string{namespace}, v, lang, &out)
+	} else {
+		validatedErrors(true, nil, v, lang, &out)
+	}
+
+	return out
+}
+
+// Named like pkg/config.Validate, but by config key instead of Go path.
+func validatedErrors(checkInterface bool, path []string, v reflect.Value, lang Markup, out *[]ValidatedError) {
+	if checkInterface && v.CanInterface() {
+		if vc, ok := v.Interface().(config.Validated); ok {
+			if err := vc.ValidateConfig(); err != nil {
+				*out = append(*out, ValidatedError{slices.Clone(path), err})
+			}
+		} else if v.CanAddr() {
+			if vc, ok := v.Addr().Interface().(config.Validated); ok {
+				if err := vc.ValidateConfig(); err != nil {
+					*out = append(*out, ValidatedError{slices.Clone(path), err})
+				}
+			}
+		}
+	}
+
+	t := v.Type()
+	if t.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return
+		}
+
+		v, t = v.Elem(), t.Elem()
+	}
+
+	switch t.Kind() {
+	case reflect.Bool, reflect.Chan, reflect.Complex128, reflect.Complex64, reflect.Float32, reflect.Float64,
+		reflect.Func, reflect.Int, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Int8, reflect.Interface,
+		reflect.Invalid, reflect.Pointer, reflect.String, reflect.Uint, reflect.Uint16, reflect.Uint32,
+		reflect.Uint64, reflect.Uint8, reflect.Uintptr, reflect.UnsafePointer:
+		return
+	case reflect.Struct:
+		for i := range t.NumField() {
+			f := t.Field(i)
+			key, read, err := lang.Key(f)
+			// The markup's decoder never reads it, so no key of ours may either.
+			if err != nil || !read || (!f.IsExported() && key != "") {
+				continue
+			}
+
+			fv := v.Field(i)
+			if fv.Kind() == reflect.Pointer && fv.IsNil() {
+				continue
+			}
+
+			child := path
+			if key != "" {
+				child = append(slices.Clone(path), key)
+			}
+
+			// An anonymous field's methods are promoted to its parent, so the parent's check covers it.
+			validatedErrors(!f.Anonymous, child, fv, lang, out)
+		}
+	case reflect.Map:
+		for iter := v.MapRange(); iter.Next(); {
+			mv := iter.Value()
+			if mv.Kind() == reflect.Pointer && mv.IsNil() {
+				continue
+			}
+
+			validatedErrors(true, append(slices.Clone(path), KeyText(iter.Key())), mv, lang, out)
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			iv := v.Index(i)
+			if iv.Kind() == reflect.Pointer && iv.IsNil() {
+				continue
+			}
+
+			validatedErrors(true, append(slices.Clone(path), strconv.Itoa(i)), iv, lang, out)
+		}
+	}
+}
+
 var indexReplacer = strings.NewReplacer("[", ".", "]", "")
 
-// List indices and map keys become segments, as chainlink-common's pkg/config.Validate names them: Nodes.1.Name.
+// List indices and map keys become segments, as pkg/config.Validate names them: Nodes.1.Name.
 func configKey(namespace, ns string) string {
 	_, ns, _ = strings.Cut(ns, ".")
 	if namespace != "" {

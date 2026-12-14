@@ -99,9 +99,9 @@ func checkProfileKeys[K comparable, S any](profiles map[K]func(*S)) error {
 // section.chains.mainnet.rpc. Keys are sorted, so the order is deterministic.
 func walkEntries(leaf *entryLeaf, path []string, m reflect.Value, depth int, visit func([]string, reflect.Value)) {
 	parts := strings.Split(leaf.key, "."+cliKeyPlaceholder)
-	byText := func(a, b reflect.Value) int { return strings.Compare(keyText(a), keyText(b)) }
+	byText := func(a, b reflect.Value) int { return strings.Compare(decode.KeyText(a), decode.KeyText(b)) }
 	for _, key := range slices.SortedFunc(slices.Values(m.MapKeys()), byText) {
-		inner := append(slices.Clone(path), keyText(key))
+		inner := append(slices.Clone(path), decode.KeyText(key))
 		if rest := parts[depth+1]; rest != "" {
 			inner = append(inner, strings.Split(strings.TrimPrefix(rest, "."), ".")...)
 		}

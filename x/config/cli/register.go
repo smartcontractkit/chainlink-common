@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -176,7 +175,7 @@ const cannotDisplay = "<cannot display>"
 
 // A type's own marshaller, so the default parses back and secrets stay redacted.
 func textOf(v reflect.Value) string {
-	if text, ok := marshalText(v); ok {
+	if text, ok := decode.MarshalText(v); ok {
 		return text
 	}
 
@@ -201,43 +200,4 @@ func textOf(v reflect.Value) string {
 	}
 
 	return cannotDisplay
-}
-
-// keyText names a map key in a source path. Unlike textOf, which shows one placeholder for every type that only
-// unmarshals text, it tells such keys apart.
-func keyText(v reflect.Value) string {
-	if text, ok := marshalText(v); ok {
-		return text
-	}
-
-	switch {
-	case v.Type() == durationType:
-		return time.Duration(v.Int()).String()
-	case v.CanInt():
-		return strconv.FormatInt(v.Int(), 10)
-	case v.CanUint():
-		return strconv.FormatUint(v.Uint(), 10)
-	case v.CanFloat():
-		return strconv.FormatFloat(v.Float(), 'g', -1, v.Type().Bits())
-	case v.Kind() == reflect.Bool:
-		return strconv.FormatBool(v.Bool())
-	case v.Kind() == reflect.String:
-		return v.String()
-	}
-
-	// A type with no kind form, such as a struct that only unmarshals text.
-	return fmt.Sprintf("%#v", v.Interface())
-}
-
-// Copied somewhere addressable first, so a pointer-receiver MarshalText is reachable.
-func marshalText(v reflect.Value) (string, bool) {
-	p := reflect.New(v.Type())
-	p.Elem().Set(v)
-	m, ok := p.Interface().(encoding.TextMarshaler)
-	if !ok {
-		return "", false
-	}
-
-	text, err := m.MarshalText()
-	return string(text), err == nil
 }

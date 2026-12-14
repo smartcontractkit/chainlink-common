@@ -56,7 +56,6 @@ func TestAwaitCapabilities_ResponseBufferTooSmall(t *testing.T) {
 	require.Negative(t, n)
 
 	errStr := string(memRead(t, mem, store, respOffset, int32(-n)))
-	assert.Contains(t, errStr, ResponseBufferTooSmall)
-	assert.Regexp(t, `response is \d+ bytes, buffer is 256 bytes`, errStr)
-	assert.Equal(t, map[string]int{"await_capabilities": 1}, metrics.responseBufferTooSmall)
+	assert.Equal(t, ResponseBufferTooSmall, errStr)
+	assert.Equal(t, map[string]int{"await_capabilities": 1}, metrics.capabilityResponseBufferTooSmall)
 }

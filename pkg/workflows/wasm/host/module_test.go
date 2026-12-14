@@ -356,12 +356,12 @@ func Test_CallAwaitRace(t *testing.T) {
 }
 
 type fakeModuleMetrics struct {
-	hostFnPanicRecoveredCount int
-	hostCalls                 map[string]int
-	executions                []executionStats
-	responseSizes             []int64
-	responsesOverLimit        map[bool]int
-	responseBufferTooSmall    map[string]int
+	hostFnPanicRecoveredCount        int
+	hostCalls                        map[string]int
+	executions                       []executionStats
+	responseSizes                    []int64
+	responsesOverLimit               map[bool]int
+	capabilityResponseBufferTooSmall map[string]int
 }
 
 func (f *fakeModuleMetrics) RecordResponseSize(_ context.Context, sizeBytes int64) {
@@ -375,11 +375,11 @@ func (f *fakeModuleMetrics) IncResponseOverLimit(_ context.Context, enforced boo
 	f.responsesOverLimit[enforced]++
 }
 
-func (f *fakeModuleMetrics) IncResponseBufferTooSmall(_ context.Context, function string) {
-	if f.responseBufferTooSmall == nil {
-		f.responseBufferTooSmall = map[string]int{}
+func (f *fakeModuleMetrics) IncCapabilityResponseBufferTooSmall(_ context.Context, function string) {
+	if f.capabilityResponseBufferTooSmall == nil {
+		f.capabilityResponseBufferTooSmall = map[string]int{}
 	}
-	f.responseBufferTooSmall[function]++
+	f.capabilityResponseBufferTooSmall[function]++
 }
 
 func (f *fakeModuleMetrics) IncHostFnPanicRecovered() {

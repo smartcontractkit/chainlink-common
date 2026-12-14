@@ -18,7 +18,7 @@ type moduleMetrics interface {
 	RecordExecution(ctx context.Context, stats executionStats)
 	RecordResponseSize(ctx context.Context, sizeBytes int64)
 	IncResponseOverLimit(ctx context.Context, enforced bool)
-	IncResponseBufferTooSmall(ctx context.Context, function string)
+	IncCapabilityResponseBufferTooSmall(ctx context.Context, function string)
 }
 
 type executionStats struct {
@@ -33,14 +33,14 @@ func (s executionStats) guestDuration() time.Duration {
 }
 
 type moduleMetricsImpl struct {
-	hostFnPanicRecoveredCount metric.Int64Counter
-	hostCallDuration          metric.Int64Histogram
-	executionHostCalls        metric.Int64Histogram
-	executionMemory           metric.Int64Histogram
-	runDuration               metric.Int64Histogram
-	responseSize              metric.Int64Histogram
-	responseOverLimit         metric.Int64Counter
-	responseBufferTooSmall    metric.Int64Counter
+	hostFnPanicRecoveredCount        metric.Int64Counter
+	hostCallDuration                 metric.Int64Histogram
+	executionHostCalls               metric.Int64Histogram
+	executionMemory                  metric.Int64Histogram
+	runDuration                      metric.Int64Histogram
+	responseSize                     metric.Int64Histogram
+	responseOverLimit                metric.Int64Counter
+	capabilityResponseBufferTooSmall metric.Int64Counter
 }
 
 var _ moduleMetrics = &moduleMetricsImpl{}
@@ -118,22 +118,22 @@ func newModuleMetrics() (moduleMetrics, error) {
 		return nil, err
 	}
 
-	responseBufferTooSmall, err := meter.Int64Counter("platform_wasm_host_response_buffer_too_small_total",
-		metric.WithDescription("number of host call responses that did not fit in the wasm guest's response buffer, by host function"),
+	capabilityResponseBufferTooSmall, err := meter.Int64Counter("platform_wasm_host_capability_response_buffer_too_small_total",
+		metric.WithDescription("number of capability and secrets responses that did not fit in the wasm guest's await buffer, by host function"),
 	)
 	if err != nil {
 		return nil, err
 	}
 
 	return &moduleMetricsImpl{
-		hostFnPanicRecoveredCount: hostFnPanicRecoveredTotal,
-		hostCallDuration:          hostCallDuration,
-		executionHostCalls:        executionHostCalls,
-		executionMemory:           executionMemory,
-		runDuration:               runDuration,
-		responseSize:              responseSize,
-		responseOverLimit:         responseOverLimit,
-		responseBufferTooSmall:    responseBufferTooSmall,
+		hostFnPanicRecoveredCount:        hostFnPanicRecoveredTotal,
+		hostCallDuration:                 hostCallDuration,
+		executionHostCalls:               executionHostCalls,
+		executionMemory:                  executionMemory,
+		runDuration:                      runDuration,
+		responseSize:                     responseSize,
+		responseOverLimit:                responseOverLimit,
+		capabilityResponseBufferTooSmall: capabilityResponseBufferTooSmall,
 	}, nil
 }
 
@@ -164,6 +164,6 @@ func (m *moduleMetricsImpl) IncResponseOverLimit(ctx context.Context, enforced b
 	m.responseOverLimit.Add(ctx, 1, metric.WithAttributes(attribute.Bool("enforced", enforced)))
 }
 
-func (m *moduleMetricsImpl) IncResponseBufferTooSmall(ctx context.Context, function string) {
-	m.responseBufferTooSmall.Add(ctx, 1, metric.WithAttributes(attribute.String("function", function)))
+func (m *moduleMetricsImpl) IncCapabilityResponseBufferTooSmall(ctx context.Context, function string) {
+	m.capabilityResponseBufferTooSmall.Add(ctx, 1, metric.WithAttributes(attribute.String("function", function)))
 }

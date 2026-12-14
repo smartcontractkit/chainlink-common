@@ -1215,16 +1215,14 @@ func createAwaitSecretsFn(
 	}
 }
 
-// writeAwaitResponse writes an await response to the guest buffer. If it does not fit, the guest
-// gets an error with both sizes, since the cause (an oversized capability response or a too small
-// response limit) is otherwise invisible.
+// writeAwaitResponse writes an await response to the guest buffer. If it does not fit, it logs
+// both sizes and counts the overflow, since the cause is otherwise invisible.
 func writeAwaitResponse(caller *wasmtime.Caller, logger logger.Logger, exec *execution[*sdkpb.ExecutionResult], function string, respBytes []byte, responseBuffer, maxResponseLen int32) int64 {
 	size := wasmWrite(caller, respBytes, responseBuffer, maxResponseLen)
 	if size != -1 {
 		return size
 	}
-	exec.module.metrics.IncResponseBufferTooSmall(exec.ctx, function)
-	errStr := fmt.Sprintf("%s: response is %d bytes, buffer is %d bytes", ResponseBufferTooSmall, len(respBytes), maxResponseLen)
+	exec.module.metrics.IncCapabilityResponseBufferTooSmall(exec.ctx, function)
 	logger.Warnw(ResponseBufferTooSmall, "function", function, "responseBytes", len(respBytes), "bufferBytes", maxResponseLen)
-	return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
+	return truncateWasmWrite(caller, []byte(ResponseBufferTooSmall), responseBuffer, maxResponseLen)
 }

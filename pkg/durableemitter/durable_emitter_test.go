@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -1130,6 +1131,7 @@ type mockChipServer struct {
 	batchErr      error
 	received      []*cepb.CloudEvent
 	batchReceived [][]*cepb.CloudEvent
+	batchMetadata []metadata.MD
 	publishCount  atomic.Int64
 	batchCount    atomic.Int64
 	publishDelay  time.Duration
@@ -1149,16 +1151,30 @@ func (s *mockChipServer) Publish(_ context.Context, in *cepb.CloudEvent) (*pb.Pu
 	return &pb.PublishResponse{}, nil
 }
 
-func (s *mockChipServer) PublishBatch(_ context.Context, in *pb.CloudEventBatch) (*pb.PublishResponse, error) {
+func (s *mockChipServer) PublishBatch(ctx context.Context, in *pb.CloudEventBatch) (*pb.PublishResponse, error) {
 	s.batchCount.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.batchErr != nil {
 		return nil, s.batchErr
 	}
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		s.batchMetadata = append(s.batchMetadata, md)
+	}
 	s.batchReceived = append(s.batchReceived, in.Events)
 	s.received = append(s.received, in.Events...)
 	return &pb.PublishResponse{}, nil
+}
+
+// lastBatchMetadata returns the gRPC metadata of the most recent PublishBatch
+// call, or nil when the server has not been called yet.
+func (s *mockChipServer) lastBatchMetadata() metadata.MD {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.batchMetadata) == 0 {
+		return nil
+	}
+	return s.batchMetadata[len(s.batchMetadata)-1]
 }
 
 func (s *mockChipServer) Ping(context.Context, *pb.EmptyRequest) (*pb.PingResponse, error) {

@@ -242,6 +242,7 @@ func (c *{{.GoName|LowerFirst}}Capability) Execute(ctx context.Context, request 
                 tsStart := time.Now()
                 mc := c.{{$service.GoName}}Capability.MonitoringContext()
                 logKvs := append([]any{"method", "{{.GoName}}"}, capmon.RequestLogKVs(metadata)...)
+                logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
                 var metricAttrs []attribute.KeyValue
                 if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
                     logKvs = append(logKvs, labeled.LogKVs()...)
@@ -285,6 +286,7 @@ func (c *{{.GoName|LowerFirst}}Capability) Execute(ctx context.Context, request 
                  tsStart := time.Now()
                  mc := c.{{$service.GoName}}Capability.MonitoringContext()
                  logKvs := append([]any{"method", "{{.GoName}}"}, capmon.RequestLogKVs(metadata)...)
+                 logKvs = append(logKvs, capmon.CapabilityLogKVs(mc.MetricsAttributes)...)
                  var metricAttrs []attribute.KeyValue
                  if labeled, ok := any(input).(capmon.MonitoringLabels); ok {
                      logKvs = append(logKvs, labeled.LogKVs()...)

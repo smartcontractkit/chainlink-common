@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -563,7 +564,8 @@ func (c *capabilitiesRegistryServer) ConfigForCapability(ctx context.Context, re
 			}
 			transmitters := make([][]byte, len(cfg.Transmitters))
 			for i, t := range cfg.Transmitters {
-				transmitters[i], err = hex.DecodeString(string(t))
+				// libocr accounts are often 0x-prefixed, as the node's own OCR3 configs are.
+				transmitters[i], err = hex.DecodeString(strings.TrimPrefix(string(t), "0x"))
 				if err != nil {
 					return nil, fmt.Errorf("failed to decode transmitter: %w", err)
 				}

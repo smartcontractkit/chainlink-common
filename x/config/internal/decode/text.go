@@ -28,6 +28,18 @@ func ReadsText(t reflect.Type) bool {
 
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 
+// rawBytes is the only byte slice that may read text without an UnmarshalText method: SetText keeps the text's own
+// bytes, which is what a []byte field is for. A named byte slice means the bytes mean something, such as an address,
+// that raw text can't express.
+var rawBytes = reflect.TypeFor[[]byte]()
+
+// UnparsedBytes reports whether a flag or env var would silently keep the text's own bytes in t: a named byte slice
+// other than []byte itself with no UnmarshalText. A markup may still decode such a type its own way, so this gates
+// only the cli's flags.
+func UnparsedBytes(t reflect.Type) bool {
+	return t != rawBytes && t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 && !ReadsText(t)
+}
+
 // Parsed as a cli flag would be: any Go literal base, and sized, so 256 overflows a uint8. []byte is text (JSON, PEM),
 // not a list of numbers.
 func SetText(dst reflect.Value, s string) error {

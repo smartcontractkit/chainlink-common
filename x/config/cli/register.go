@@ -84,6 +84,11 @@ func isRequired(field reflect.StructField) bool {
 // A nil flag means the type has no text form, so the field is config file only.
 func newFlag(name string, t reflect.Type, def reflect.Value, usage string) (*pflag.Flag, func() reflect.Value) {
 	t = commentparsing.DerefType(t)
+	// A markup may read the type some other way, but a flag's only form is text, which would silently keep its own bytes.
+	if decode.UnparsedBytes(t) {
+		return nil, nil
+	}
+
 	var value pflag.Value
 	var get func() reflect.Value
 	switch {

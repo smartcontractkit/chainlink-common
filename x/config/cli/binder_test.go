@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -96,6 +98,45 @@ func TestRegisterRejectsAnExistingConfigFlag(t *testing.T) {
 			require.ErrorContains(t, newBinder(t, testOptions).Register(root, &BasicConfig{}), "flag --config is already defined on app")
 		})
 	}
+}
+
+// A JSON-only byte-slice type may decode from a markup's files, but a flag or env var would keep the text's own
+// bytes, so it gets neither under any markup, as a field or inside a collection.
+func TestJSONOnlyByteSlicesGetNoFlag(t *testing.T) {
+	type jsonConfig struct{ Raw json.RawMessage }
+
+	type jsonCollections struct {
+		RawList []json.RawMessage
+		RawMap  map[string]json.RawMessage
+	}
+
+	type hexCollections struct {
+		HexList []hexBytes
+		HexMap  map[string]hexBytes
+	}
+
+	for name, opts := range map[string]Options{
+		"yaml": {Markup: yamlmarkup.New(), Prefixes: []string{"TEST"}},
+		"toml": {Markup: tomlmarkup.New(), Prefixes: []string{"TEST"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Nil(t, flagsOf(t, &jsonConfig{}, opts).Lookup("raw"))
+			flags := flagsOf(t, &jsonCollections{}, opts)
+			assert.Nil(t, flags.Lookup("raw-list"))
+			assert.Nil(t, flags.Lookup("raw-map"))
+			flags = flagsOf(t, &hexCollections{}, opts)
+			assert.NotNil(t, flags.Lookup("hex-list"))
+			assert.NotNil(t, flags.Lookup("hex-map"))
+		})
+	}
+}
+
+type hexBytes []byte
+
+func (b *hexBytes) UnmarshalText(text []byte) error {
+	d, err := hex.DecodeString(string(text))
+	*b = d
+	return err
 }
 
 func TestConfigFilesHoldOnlyTheCommandsKeys(t *testing.T) {

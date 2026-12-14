@@ -28,6 +28,46 @@ func ReadsText(t reflect.Type) bool {
 
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 
+// MarshalText names v by the TextMarshaler of its type's, through an addressable copy, so a pointer-receiver one is
+// reachable too.
+func MarshalText(v reflect.Value) (string, bool) {
+	p := reflect.New(v.Type())
+	p.Elem().Set(v)
+	m, ok := p.Interface().(encoding.TextMarshaler)
+	if !ok {
+		return "", false
+	}
+
+	text, err := m.MarshalText()
+	return string(text), err == nil
+}
+
+// KeyText names a map key in a config key or source path. Unlike a display text, which shows one placeholder for every
+// type that only unmarshals text, it tells such keys apart.
+func KeyText(v reflect.Value) string {
+	if text, ok := MarshalText(v); ok {
+		return text
+	}
+
+	switch {
+	case v.Type() == durationType:
+		return time.Duration(v.Int()).String()
+	case v.CanInt():
+		return strconv.FormatInt(v.Int(), 10)
+	case v.CanUint():
+		return strconv.FormatUint(v.Uint(), 10)
+	case v.CanFloat():
+		return strconv.FormatFloat(v.Float(), 'g', -1, v.Type().Bits())
+	case v.Kind() == reflect.Bool:
+		return strconv.FormatBool(v.Bool())
+	case v.Kind() == reflect.String:
+		return v.String()
+	}
+
+	// A type with no kind form, such as a struct that only unmarshals text.
+	return fmt.Sprintf("%#v", v.Interface())
+}
+
 // rawBytes is the only byte slice that may read text without an UnmarshalText method: SetText keeps the text's own
 // bytes, which is what a []byte field is for. A named byte slice means the bytes mean something, such as an address,
 // that raw text can't express.

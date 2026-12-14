@@ -238,7 +238,7 @@ func (s *documentSources) mapEntries(t reflect.Type, raw any, path []string, anc
 		}
 
 		// A later document replaces the whole entry, not just the keys it holds.
-		entryPath := append(slices.Clone(path), keyText(key))
+		entryPath := append(slices.Clone(path), decode.KeyText(key))
 		s.replaceEntry(entryPath)
 
 		elem := commentparsing.DerefType(t.Elem())
@@ -272,7 +272,7 @@ func entryPath(leaf *entryLeaf, keys []reflect.Value) []string {
 	parts := strings.Split(leaf.key, "."+cliKeyPlaceholder)
 	path := strings.Split(parts[0], ".")
 	for i, key := range keys {
-		path = append(path, keyText(key))
+		path = append(path, decode.KeyText(key))
 		if rest := parts[i+1]; rest != "" {
 			path = append(path, strings.Split(strings.TrimPrefix(rest, "."), ".")...)
 		}
@@ -296,7 +296,7 @@ func recordMapSources(key string, m reflect.Value, src Source, out *sourceSet) {
 	}
 
 	for _, entry := range m.MapKeys() {
-		out.record(append(slices.Clone(path), keyText(entry)), src)
+		out.record(append(slices.Clone(path), decode.KeyText(entry)), src)
 	}
 }
 

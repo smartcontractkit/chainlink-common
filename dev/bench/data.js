@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797224553308,
+  "lastUpdate": 1797265685454,
   "repoUrl": "https://github.com/smartcontractkit/chainlink-common",
   "entries": {
     "Benchmark": [
@@ -67560,6 +67560,66 @@ window.BENCHMARK_DATA = {
             "value": 95894,
             "unit": "ns/op",
             "extra": "12447 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "tinianov@live.com",
+            "name": "Ryan Tinianov",
+            "username": "nolag"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4c0f71fd86ec2014e6706c4184f378e966e051a4",
+          "message": "x/config: Guard named byte slices without UnmarshalText for the CLI and env vars, matches behaviour of markup languages (#2593)\n\n* x/config: Guard named byte slices without UnmarshalText for the CLI and env vars, matches behaviour of markup languages\n\n* fix types like json.RawMessage\n\n* fix Copilot feedback\n\n* Fixup test",
+          "timestamp": "2026-12-14T16:23:59Z",
+          "tree_id": "90d9bf75a28acca3205ed7017b6bba58998c74dc",
+          "url": "https://github.com/smartcontractkit/chainlink-common/commit/4c0f71fd86ec2014e6706c4184f378e966e051a4"
+        },
+        "date": 1797265682118,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkKeystore_Sign/nop/in-process",
+            "value": 358.3,
+            "unit": "ns/op",
+            "extra": "3372541 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/nop/out-of-process",
+            "value": 96259,
+            "unit": "ns/op",
+            "extra": "12516 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/in-process",
+            "value": 393.6,
+            "unit": "ns/op",
+            "extra": "3031548 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/out-of-process",
+            "value": 98135,
+            "unit": "ns/op",
+            "extra": "12204 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/in-process",
+            "value": 25633,
+            "unit": "ns/op",
+            "extra": "46648 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/out-of-process",
+            "value": 144170,
+            "unit": "ns/op",
+            "extra": "7992 times\n4 procs"
           }
         ]
       }

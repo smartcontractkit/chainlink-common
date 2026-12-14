@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797007663000,
+  "lastUpdate": 1797224553308,
   "repoUrl": "https://github.com/smartcontractkit/chainlink-common",
   "entries": {
     "Benchmark": [
@@ -67500,6 +67500,66 @@ window.BENCHMARK_DATA = {
             "value": 128907,
             "unit": "ns/op",
             "extra": "8800 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "brunotm@gmail.com",
+            "name": "Bruno Moura",
+            "username": "brunotm"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8cdda1e0320836bb038c8bb5fa593507286b49ea",
+          "message": "pkg/types/llo: add the EVM Merkle report format and channel signing schemes (#2534)\n\nAdd ReportFormatEVMMerkle (\"evm_merkle\"), the format of a bundle of EVM\nchannel reports whose Merkle root is signed once per round, and of the\nper channel deliveries expanded from it. No channel uses it as its\nreport format.\n\nAdd SigningScheme with SigningSchemeDefault (\"\") and SigningSchemeMerkle\n(\"merkle\"), and a SigningScheme field on ChannelDefinition. The field is\nomitted from JSON when empty, so existing definitions encode unchanged.\nEquals compares it.",
+          "timestamp": "2026-12-14T04:49:26Z",
+          "tree_id": "407019479365a741bcfdafec46f0dc3dab9efd72",
+          "url": "https://github.com/smartcontractkit/chainlink-common/commit/8cdda1e0320836bb038c8bb5fa593507286b49ea"
+        },
+        "date": 1797224550833,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkKeystore_Sign/nop/in-process",
+            "value": 267,
+            "unit": "ns/op",
+            "extra": "4460292 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/nop/out-of-process",
+            "value": 58055,
+            "unit": "ns/op",
+            "extra": "20532 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/in-process",
+            "value": 288.6,
+            "unit": "ns/op",
+            "extra": "4169049 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/out-of-process",
+            "value": 56456,
+            "unit": "ns/op",
+            "extra": "21066 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/in-process",
+            "value": 21980,
+            "unit": "ns/op",
+            "extra": "53144 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/out-of-process",
+            "value": 95894,
+            "unit": "ns/op",
+            "extra": "12447 times\n4 procs"
           }
         ]
       }

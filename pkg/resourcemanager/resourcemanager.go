@@ -449,6 +449,17 @@ func (rm *ResourceManager) EmitUsage(ctx context.Context, identity ResourceIdent
 	rm.emitRecord(ctx, identity, eventID, meteringpb.MeterAction_METER_ACTION_USAGE, NewUtilizationInt(quantity, fields))
 }
 
+// EmitState emits a metering.v1.MeterRecord with
+// METER_ACTION_WORKFLOW_STATE: a per-workflow registry state fact. The
+// observed level rides in the event ID; the utilization value is
+// informational (always 0) — the record is never billed directly, it
+// maintains the workflow's state row on the consumer. eventID has the same
+// cross-node-determinism contract as EmitDelta. Same fail-open semantics as
+// EmitDelta.
+func (rm *ResourceManager) EmitState(ctx context.Context, identity ResourceIdentity, eventID string, fields UtilizationFields) {
+	rm.emitRecord(ctx, identity, eventID, meteringpb.MeterAction_METER_ACTION_WORKFLOW_STATE, NewUtilizationInt(0, fields))
+}
+
 // EmitUsageValue is EmitUsage for quantities that do not fit an int64, such as a
 // transaction fee in wei. A nil value emits "0". Same event_id contract and
 // fail-open semantics as EmitUsage.

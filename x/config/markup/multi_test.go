@@ -145,7 +145,7 @@ func TestMultiRenameTag(t *testing.T) {
 		Value int `toml:"listen_port" json:"listen-port,string"`
 	}
 
-	f, ok := reflect.TypeOf(config{}).FieldByName("Value")
+	f, ok := reflect.TypeFor[config]().FieldByName("Value")
 	require.True(t, ok)
 	assert.Equal(t, reflect.StructTag(`toml:"listen_port" json:"listen-port,string"`),
 		newMulti(t, tomlmarkup.New(), yamlmarkup.New()).RenameTag(f))

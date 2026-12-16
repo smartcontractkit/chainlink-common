@@ -21,6 +21,13 @@ type Options struct {
 	// DefaultConfigPath is read, if it exists, when no --config is given.
 	// Empty means config.<extension> for each of Markup's extensions, layered lowest priority first, so the first wins.
 	DefaultConfigPath string
+
+	// ZeroIsUnset treats a zero value from a flag, env var or config file as unset, so the value beneath it applies:
+	// a lower source, then a [Profile], then the registered struct's own value. A text is unset when it is empty,
+	// and any other scalar when it decodes to zero, such as 0 or "0s". A map's entry merges field by field, so an
+	// entry's zeros leave the value beneath too. Bools, pointers, maps, slices and structs are never unset whole.
+	// [Binder.Sources] names every ignored zero.
+	ZeroIsUnset bool
 }
 
 // RegisterOption customizes one [Binder.Register] call, such as a [Profile].

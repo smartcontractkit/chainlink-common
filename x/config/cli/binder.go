@@ -385,13 +385,13 @@ func (b *Binder) loadConfigFiles(cmd *cobra.Command, cc commandConfig) (reflect.
 			return fmt.Errorf("invalid %s: %w", errName, err)
 		}
 
-		cc.keys.Overlay(merged, v.Elem(), lang)
+		cc.keys.Overlay(merged, v.Elem(), lang, b.opts.ZeroIsUnset)
 		var doc map[string]any
 		if err := lang.Unmarshal(ext, data, &doc); err != nil {
 			return fmt.Errorf("invalid %s: %w", errName, err)
 		}
 
-		s := &documentSources{lang: lang, source: Source{Kind: kind, Name: sourceName}, out: cc.sources}
+		s := &documentSources{lang: lang, source: Source{Kind: kind, Name: sourceName}, out: cc.sources, zeroIsUnset: b.opts.ZeroIsUnset}
 		for _, e := range cc.entries {
 			e.addDocumentSources(s, doc)
 		}

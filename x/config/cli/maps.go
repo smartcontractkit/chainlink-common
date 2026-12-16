@@ -18,6 +18,9 @@ type textMapValue struct {
 	m    reflect.Value
 	def  reflect.Value
 	seen map[any]string
+	// zeroIsUnset leaves an empty text unset, before the element's own UnmarshalText, which pkg/config.Duration fails
+	// on. Whether the zero then drops is the merge's to say, as for any source.
+	zeroIsUnset bool
 }
 
 func (m *textMapValue) Set(s string) error {
@@ -37,7 +40,7 @@ func (m *textMapValue) Set(s string) error {
 			return err
 		}
 
-		val, err := parseText(m.m.Type().Elem(), v)
+		val, err := parseMapElem(m.m.Type().Elem(), v, m.zeroIsUnset)
 		if err != nil {
 			return fmt.Errorf("value of %q: %w", k, err)
 		}
@@ -49,7 +52,7 @@ func (m *textMapValue) Set(s string) error {
 }
 
 func (m *textMapValue) String() string {
-	return writeCSV(textMapOf(decode.MergeMaps(m.m.Type(), m.def, m.m)))
+	return writeCSV(textMapOf(decode.MergeMaps(m.m.Type(), false, m.def, m.m)))
 }
 
 // Type is syntax rather than a Go type, so --help shows how to write it.

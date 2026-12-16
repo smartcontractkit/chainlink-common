@@ -82,7 +82,8 @@ func (e *typedEntry[T]) bindEntryLeaf(scope walkScope, t reflect.Type, doc strin
 		usage = strings.TrimSpace(usage + " [env " + strings.Join(envs, ", ") + "]")
 	}
 
-	if f, _ := newFlag(strings.ReplaceAll(leaf.key, "_", "-"), t, reflect.Zero(commentparsing.DerefType(t)), usage); f != nil {
+	key := strings.ReplaceAll(leaf.key, "_", "-")
+	if f, _ := newFlag(key, t, reflect.Zero(commentparsing.DerefType(t)), usage, e.b.opts.ZeroIsUnset); f != nil {
 		flags := e.cmd.PersistentFlags()
 		if flags.Lookup(f.Name) != nil {
 			return nil, fmt.Errorf("%s: flag --%s is already defined on %s", leaf.key, f.Name, e.cmd.Name())
@@ -166,7 +167,8 @@ func (b *Binder) entryFlag(f *pflag.FlagSet, name string) *pflag.Flag {
 	}
 
 	leaf := b.entryTemplates[templates[i]]
-	flag, get := newFlag(name, leaf.goType, reflect.Zero(commentparsing.DerefType(leaf.goType)), templates[i].Usage)
+	defaultVal := reflect.Zero(commentparsing.DerefType(leaf.goType))
+	flag, get := newFlag(name, leaf.goType, defaultVal, templates[i].Usage, b.opts.ZeroIsUnset)
 	if err != nil {
 		flag.Value = errValue{flag.Value, err}
 		return flag
@@ -339,7 +341,7 @@ func (e *typedEntry[T]) decodeEntries(k leafKey, cc commandConfig, dst reflect.V
 	var file reflect.Value
 	if raw, ok := cc.keys.Lookup(cc.fileValues, k.fileKey); ok {
 		var err error
-		if file, err = decode.FromFile(t, raw); err != nil {
+		if file, _, err = decode.FromFile(t, raw, k.zero); err != nil {
 			return nil, err
 		}
 	}
@@ -355,9 +357,9 @@ func (e *typedEntry[T]) decodeEntries(k leafKey, cc commandConfig, dst reflect.V
 	}
 
 	layer := func(under reflect.Value) (reflect.Value, error) {
-		m := decode.MergeMaps(t, under)
+		m := decode.MergeMaps(t, k.zero, under)
 		if file.IsValid() {
-			m = decode.MergeMaps(t, m, file)
+			m = decode.MergeMaps(t, k.zero, m, file)
 		}
 
 		for _, sets := range layers {
@@ -367,8 +369,13 @@ func (e *typedEntry[T]) decodeEntries(k leafKey, cc commandConfig, dst reflect.V
 			}
 
 			for _, s := range unique {
-				setEntry(m, s.leaf, s.keys, 0, s.value)
 				path := entryPath(s.leaf, s.keys)
+				if k.zero && decode.UnsetZero(s.leaf.goType, s.value) {
+					cc.sources.ignore(path, Source{s.kind, s.source})
+					continue
+				}
+
+				setEntry(m, s.leaf, s.keys, 0, s.value)
 				if s.replacesEntry() {
 					cc.sources.replaceEntry(path)
 				}
@@ -408,7 +415,7 @@ func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entryS
 	if k.flag != nil {
 		for rank, name := range e.envVars(k) {
 			if s := os.Getenv(name); s != "" {
-				val, err := parseText(k.goType, s)
+				val, err := parseText(k.goType, s, e.b.opts.ZeroIsUnset)
 				if err != nil {
 					return nil, fmt.Errorf("invalid value %q for %s: %w", s, name, err)
 				}
@@ -434,7 +441,7 @@ func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entryS
 			keys[i] = key
 		}
 
-		val, err := parseText(ev.leaf.goType, ev.value)
+		val, err := parseText(ev.leaf.goType, ev.value, e.b.opts.ZeroIsUnset)
 		if err != nil {
 			return nil, fmt.Errorf("invalid value %q for %s: %w", ev.value, ev.name, err)
 		}
@@ -585,7 +592,7 @@ func setEntry(m reflect.Value, leaf *entryLeaf, keys []reflect.Value, depth int,
 	if depth == len(keys)-1 {
 		target.Set(val)
 	} else {
-		inner := decode.MergeMaps(target.Type(), target)
+		inner := decode.MergeMaps(target.Type(), false, target)
 		target.Set(inner)
 		setEntry(inner, leaf, keys, depth+1, val)
 	}

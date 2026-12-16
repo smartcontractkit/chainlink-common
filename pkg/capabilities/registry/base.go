@@ -147,16 +147,19 @@ func (r *baseRegistry) Add(ctx context.Context, c capabilities.BaseCapability) e
 	if c == nil {
 		return errors.New("cannot add a nil capability to the registry")
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	// Info may be a remote call, and the wrapper calls below can wait on a stuck registration, so neither may run
+	// under r.mu: it would freeze every registry caller. Wrappers are never removed from r.m, so bc stays valid.
 	info, err := c.Info(ctx)
 	if err != nil {
 		return err
 	}
 
 	id := info.ID
-	bc, ok := r.m[id]
-	if ok {
+	bc, created, err := r.getOrCreate(id, info, c)
+	if err != nil {
+		return err
+	}
+	if !created {
 		switch state := bc.GetState(); state {
 		case connectivity.Shutdown, connectivity.TransientFailure, connectivity.Idle:
 			// allow replace
@@ -166,32 +169,42 @@ func (r *baseRegistry) Add(ctx context.Context, c capabilities.BaseCapability) e
 		if err := bc.Update(c); err != nil {
 			return fmt.Errorf("failed to update capability %s: %w", id, err)
 		}
-	} else {
-		var ac atomicBaseCapability
-		lggr := logger.With(r.lggr, "capabilityID", id)
-		switch info.CapabilityType {
-		case capabilities.CapabilityTypeTrigger:
-			ac = newAtomicTriggerCapability(lggr)
-		case capabilities.CapabilityTypeAction, capabilities.CapabilityTypeConsensus, capabilities.CapabilityTypeTarget:
-			ac = &atomicExecuteCapability{}
-		case capabilities.CapabilityTypeCombined:
-			ac = newAtomicExecuteAndTriggerCapability(lggr)
-		default:
-			return fmt.Errorf("unknown capability type: %s", info.CapabilityType)
-		}
-		if err := ac.Update(c); err != nil {
-			return err
-		}
-		r.m[id] = ac
 	}
 	r.lggr.Infow("capability added", "id", id, "type", info.CapabilityType, "description", info.Description, "version", info.Version())
 	return nil
 }
 
-func (r *baseRegistry) Remove(_ context.Context, id string) error {
+// getOrCreate returns the wrapper for id, creating it from c if it does not exist yet. A new wrapper has no
+// registrations, so initialising it cannot block and is safe under r.mu.
+func (r *baseRegistry) getOrCreate(id string, info capabilities.CapabilityInfo, c capabilities.BaseCapability) (atomicBaseCapability, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if bc, ok := r.m[id]; ok {
+		return bc, false, nil
+	}
+	var ac atomicBaseCapability
+	lggr := logger.With(r.lggr, "capabilityID", id)
+	switch info.CapabilityType {
+	case capabilities.CapabilityTypeTrigger:
+		ac = newAtomicTriggerCapability(lggr)
+	case capabilities.CapabilityTypeAction, capabilities.CapabilityTypeConsensus, capabilities.CapabilityTypeTarget:
+		ac = &atomicExecuteCapability{}
+	case capabilities.CapabilityTypeCombined:
+		ac = newAtomicExecuteAndTriggerCapability(lggr)
+	default:
+		return nil, false, fmt.Errorf("unknown capability type: %s", info.CapabilityType)
+	}
+	if err := ac.Update(c); err != nil {
+		return nil, false, err
+	}
+	r.m[id] = ac
+	return ac, true, nil
+}
+
+func (r *baseRegistry) Remove(_ context.Context, id string) error {
+	r.mu.RLock()
 	ac, ok := r.m[id]
+	r.mu.RUnlock()
 	if !ok {
 		return fmt.Errorf("unable to remove, capability not found: %s", id)
 	}

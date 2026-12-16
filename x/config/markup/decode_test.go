@@ -5,9 +5,12 @@ import (
 	"errors"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/smartcontractkit/chainlink-common/pkg/config"
 
 	"github.com/smartcontractkit/chainlink-common/x/config/markup"
 	"github.com/smartcontractkit/chainlink-common/x/config/markup/tomlmarkup"
@@ -183,4 +186,82 @@ func (a *textAddress) UnmarshalText(text []byte) error {
 
 type textBytesConfig struct {
 	Addr textAddress
+}
+
+func TestDecodeZeroIsUnset(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lang markup.Markup
+		doc  string
+	}{
+		{"toml", tomlmarkup.New(), "LogLevel = 'debug'\nlisten-port = 0\n"},
+		{"yaml", yamlmarkup.New(), "LogLevel: debug\nlisten-port: 0\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &decodeConfig{LogLevel: "info", Port: 9}
+			require.NoError(t, markup.Decode(tc.lang, "", []byte(tc.doc), c, markup.ZeroIsUnset()))
+			assert.Equal(t, "debug", c.LogLevel)
+			assert.Equal(t, uint16(9), c.Port)
+		})
+	}
+
+	t.Run("a zero that decodes to zero counts too", func(t *testing.T) {
+		d, err := config.NewDuration(time.Second)
+		require.NoError(t, err)
+
+		c := timedConfig{D: d}
+		require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("D = '0s'\n"), &c, markup.ZeroIsUnset()))
+		assert.Equal(t, d, c.D)
+	})
+
+	t.Run("an empty string is unset before UnmarshalText", func(t *testing.T) {
+		d, err := config.NewDuration(time.Second)
+		require.NoError(t, err)
+
+		c := timedConfig{D: d}
+		require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("D = ''\n"), &c, markup.ZeroIsUnset()))
+		assert.Equal(t, d, c.D)
+
+		err = markup.Decode(tomlmarkup.New(), "", []byte("D = 'junk'\n"), &timedConfig{}, markup.ZeroIsUnset())
+		require.ErrorContains(t, err, `time: invalid duration "junk"`)
+	})
+
+	t.Run("a map's zero value leaves the key to what is beneath", func(t *testing.T) {
+		for _, tc := range []struct {
+			lang markup.Markup
+			doc  string
+		}{
+			{tomlmarkup.New(), "[Chains]\n16 = ''\n"},
+			{yamlmarkup.New(), "Chains:\n  16: ''\n"},
+		} {
+			var c decodeConfig
+			c.LogLevel = "info"
+			c.Chains = map[uint32]string{16: "x", 2: "y"}
+			require.NoError(t, markup.Decode(tc.lang, "", []byte(tc.doc), &c, markup.ZeroIsUnset()))
+			assert.Equal(t, map[uint32]string{16: "x", 2: "y"}, c.Chains)
+		}
+	})
+
+	t.Run("what is never unset", func(t *testing.T) {
+		var c struct {
+			Flag    bool
+			Pointer *uint16 `toml:"listen-port" json:"listen-port"`
+		}
+		c.Flag = true
+		require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("Flag = false\nlisten-port = 0\n"), &c,
+			markup.ZeroIsUnset()))
+		assert.False(t, c.Flag)
+		require.NotNil(t, c.Pointer)
+		assert.EqualValues(t, 0, *c.Pointer)
+	})
+
+	t.Run("without the option a zero wins", func(t *testing.T) {
+		c := &decodeConfig{LogLevel: "info", Port: 9}
+		require.NoError(t, markup.Decode(tomlmarkup.New(), "", []byte("listen-port = 0\n"), c))
+		assert.EqualValues(t, 0, c.Port)
+	})
+}
+
+type timedConfig struct {
+	D config.Duration
 }

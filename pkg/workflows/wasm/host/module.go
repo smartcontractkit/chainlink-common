@@ -20,6 +20,7 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/workflows/host"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	"github.com/smartcontractkit/chainlink-common/pkg/config"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/cresettings"
@@ -979,6 +980,12 @@ func callCapability(
 	if innerErr != nil {
 		errStr := fmt.Sprintf("error calling proto unmarshal: %s", innerErr)
 		logger.Errorf("%s", errStr)
+		return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
+	}
+
+	if len(req.Id) > capabilities.MaxIDLength {
+		errStr := fmt.Sprintf("capability request id of %d bytes exceeds the maximum of %d bytes", len(req.Id), capabilities.MaxIDLength)
+		logger.Error(errStr)
 		return truncateWasmWrite(caller, []byte(errStr), responseBuffer, maxResponseLen)
 	}
 

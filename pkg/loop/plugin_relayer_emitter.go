@@ -47,17 +47,16 @@ func NewPluginRelayerConfigEmitter(lggr logger.Logger, csaPublicKey, chainID str
 		lggr.Warn("chain_id not configured for plugin relayer config emitter")
 	}
 
+	svc, eng := services.NewEngine(serviceName, lggr)
 	emitter := &pluginRelayerConfigEmitter{
+		Service:      svc,
+		eng:          eng,
 		csaPublicKey: csaPublicKey,
 		chainID:      chainID,
 		nodes:        normalizeNodes(rawNodes),
 		interval:     defaultEmitInterval,
 	}
-
-	emitter.Service, emitter.eng = services.Config{
-		Name:  serviceName,
-		Start: emitter.start,
-	}.NewServiceEngine(lggr)
+	eng.OnStart(emitter.start)
 
 	return emitter
 }

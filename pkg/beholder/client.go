@@ -70,22 +70,14 @@ type Client struct {
 // initService wires up the services.Service lifecycle for the Client.
 // Must be called exactly once after populating the Client fields.
 func (c *Client) initService(lggr pkglogger.Logger, batchSvc *ChipIngressBatchEmitterService) {
-	c.Service, c.eng = services.Config{
-		Name:  "BeholderClient",
-		Close: c.close,
-		NewSubServices: func(l pkglogger.Logger) []services.Service {
-			var subs []services.Service
-			if batchSvc != nil {
-				subs = append(subs, batchSvc)
-			}
-			for _, domain := range allDomains() {
-				if em, ok := c.domainEmitters[domain]; ok {
-					subs = append(subs, em.ChipIngressBatchEmitterService)
-				}
-			}
-			return subs
-		},
-	}.NewServiceEngine(lggr)
+	c.Service, c.eng = services.NewEngine("BeholderClient", lggr)
+	c.eng.AddSubServices(batchSvc)
+	for _, domain := range allDomains() {
+		if em, ok := c.domainEmitters[domain]; ok {
+			c.eng.AddSubServices(em.ChipIngressBatchEmitterService)
+		}
+	}
+	c.eng.OnClose(c.close)
 }
 
 // NewClient creates a new Client with initialized OpenTelemetry components

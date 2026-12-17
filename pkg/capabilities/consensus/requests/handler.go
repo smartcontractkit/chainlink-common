@@ -45,7 +45,10 @@ type Handler[T ConsensusRequest[T, R], R ConsensusResponse] struct {
 }
 
 func NewHandler[T ConsensusRequest[T, R], R ConsensusResponse](lggr logger.Logger, s *Store[T], clock clockwork.Clock, responseExpiryTime time.Duration) *Handler[T, R] {
+	svc, eng := services.NewEngine("Handler", lggr)
 	h := &Handler[T, R]{
+		Service:         svc,
+		eng:             eng,
 		store:           s,
 		pendingRequests: map[string]T{},
 		responseCache:   map[string]*responseCacheEntry[R]{},
@@ -54,10 +57,7 @@ func NewHandler[T ConsensusRequest[T, R], R ConsensusResponse](lggr logger.Logge
 		clock:           clock,
 		cacheExpiryTime: responseExpiryTime,
 	}
-	h.Service, h.eng = services.Config{
-		Name:  "Handler",
-		Start: h.start,
-	}.NewServiceEngine(lggr)
+	eng.OnStart(h.start)
 	return h
 }
 

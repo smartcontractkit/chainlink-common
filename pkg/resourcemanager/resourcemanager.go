@@ -207,7 +207,11 @@ func NewResourceManager(lggr logger.Logger, cfg ResourceManagerConfig) *Resource
 		sugared.Warn("MeterSnapshotsEnabled ignored because MeterRecordsEnabled is false")
 	}
 
+	svc, eng := services.NewEngine("ResourceManager", lggr)
 	rm := &ResourceManager{
+		Service:               svc,
+		srvcEng:               eng,
+		lggr:                  eng,
 		meterRecordsEnabled:   cfg.MeterRecordsEnabled,
 		meterSnapshotsEnabled: meterSnapshotsEnabled,
 		emitter:               cfg.Emitter,
@@ -221,12 +225,8 @@ func NewResourceManager(lggr logger.Logger, cfg ResourceManagerConfig) *Resource
 		snapshotEmitFailure:   newCounter(snapshotEmitFailureCounterName),
 		utilization:           gauge,
 	}
-	rm.Service, rm.srvcEng = services.Config{
-		Name:  "ResourceManager",
-		Start: rm.start,
-		Close: rm.close,
-	}.NewServiceEngine(lggr)
-	rm.lggr = logger.Sugared(rm.srvcEng)
+	eng.OnStart(rm.start)
+	eng.OnClose(rm.close)
 	return rm
 }
 

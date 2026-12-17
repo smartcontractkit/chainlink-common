@@ -84,7 +84,7 @@ func main() {
 		os.Exit(0)
 
 	case loop.PluginEmptyName:
-		srv := services.Config{Name: "EmptyServer"}.NewService(lggr)
+		srv := services.New("EmptyServer", lggr)
 		if err := srv.Start(context.Background()); err != nil {
 			lggr.Fatalf("Failed to start empty server: %s", err)
 		}

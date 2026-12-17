@@ -241,6 +241,10 @@ type CapabilityRequest struct {
 
 // ParseID parses a capability ID in form of: `{name}:{label1_key}_{labe1_value}:{label2_key}_{label2_value}@{version}`
 func ParseID(id string) (name string, labels iter.Seq2[string, string], version string) {
+	if len(id) > MaxIDLength {
+		// empty seq, not nil: callers range labels unconditionally and a nil iter.Seq2 panics
+		return "", func(yield func(string, string) bool) {}, ""
+	}
 	if i := strings.LastIndex(id, "@"); i != -1 {
 		version = id[i+1:]
 		id = id[:i]
@@ -480,7 +484,7 @@ const (
 	// TODO: this length was largely picked arbitrarily.
 	// Consider what a realistic/desirable value should be.
 	// See: https://smartcontract-it.atlassian.net/jira/software/c/projects/KS/boards/182
-	idMaxLength = 128
+	MaxIDLength = 128
 )
 
 func newCapabilityInfo(
@@ -491,8 +495,8 @@ func newCapabilityInfo(
 	isLocal bool,
 	spendTypes ...CapabilitySpendType,
 ) (CapabilityInfo, error) {
-	if len(id) > idMaxLength {
-		return CapabilityInfo{}, fmt.Errorf("invalid id: %s exceeds max length %d", id, idMaxLength)
+	if len(id) > MaxIDLength {
+		return CapabilityInfo{}, fmt.Errorf("invalid id: %s exceeds max length %d", id, MaxIDLength)
 	}
 	if !idRegex.MatchString(id) {
 		return CapabilityInfo{}, fmt.Errorf("invalid id: %s. Allowed: %s", id, idRegex)

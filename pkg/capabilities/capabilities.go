@@ -244,6 +244,7 @@ type CapabilityRequest struct {
 // which fails capability lookup downstream.
 func ParseID(id string) (name string, labels iter.Seq2[string, string], version string) {
 	if len(id) > MaxIDLength {
+		// empty seq, not nil: callers range labels unconditionally and a nil iter.Seq2 panics
 		return "", func(yield func(string, string) bool) {}, ""
 	}
 	if i := strings.LastIndex(id, "@"); i != -1 {

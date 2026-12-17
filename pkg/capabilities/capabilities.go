@@ -240,8 +240,6 @@ type CapabilityRequest struct {
 }
 
 // ParseID parses a capability ID in form of: `{name}:{label1_key}_{labe1_value}:{label2_key}_{label2_value}@{version}`
-// IDs longer than MaxIDLength are rejected unparsed: the caller sees an empty name and no labels,
-// which fails capability lookup downstream.
 func ParseID(id string) (name string, labels iter.Seq2[string, string], version string) {
 	if len(id) > MaxIDLength {
 		// empty seq, not nil: callers range labels unconditionally and a nil iter.Seq2 panics

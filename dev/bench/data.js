@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797374061999,
+  "lastUpdate": 1797535336922,
   "repoUrl": "https://github.com/smartcontractkit/chainlink-common",
   "entries": {
     "Benchmark": [
@@ -67740,6 +67740,66 @@ window.BENCHMARK_DATA = {
             "value": 53681,
             "unit": "ns/op",
             "extra": "21840 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "dylan.tinianov@smartcontract.com",
+            "name": "Dylan Tinianov",
+            "username": "DylanTinianov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "265f2291315d2d5878ff17f921646e89f3a5a3af",
+          "message": "Bound capability ID length (#2609)\n\n* Bound capability ID length on the inbound call path\n\nParseID split an arbitrarily long capability ID into one string per\ncolon before any length or call limit ran. A workflow guest controls\nCapabilityRequest.Id, so a near-guest-memory-limit ID of colon bytes\ndrove ~33x its own size in host allocations per call_capability, and\nthirty concurrent calls (the pending-call limit) could OOM the node\nprocess.\n\nEnforce the existing MaxIDLength (128, previously enforced only when a\ncapability's own CapabilityInfo was constructed) in two places:\n- ParseID returns an empty name and no labels for IDs over the limit,\n  bounding every caller.\n- The wasm host rejects an oversized Id right after proto unmarshal,\n  before dispatching the call, so the guest gets a synchronous error.\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n\n* Comment why ParseID returns an empty seq for over-length IDs\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n\n* Drop ParseID doc comment addition\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Code <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T19:09:27Z",
+          "tree_id": "5b959b211932468ffc3955a1dfd56d27e8c297a8",
+          "url": "https://github.com/smartcontractkit/chainlink-common/commit/265f2291315d2d5878ff17f921646e89f3a5a3af"
+        },
+        "date": 1797535333828,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkKeystore_Sign/nop/in-process",
+            "value": 260,
+            "unit": "ns/op",
+            "extra": "4681020 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/nop/out-of-process",
+            "value": 62939,
+            "unit": "ns/op",
+            "extra": "18759 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/in-process",
+            "value": 292.5,
+            "unit": "ns/op",
+            "extra": "4085840 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/out-of-process",
+            "value": 56947,
+            "unit": "ns/op",
+            "extra": "19314 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/in-process",
+            "value": 18343,
+            "unit": "ns/op",
+            "extra": "65359 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/out-of-process",
+            "value": 92653,
+            "unit": "ns/op",
+            "extra": "12951 times\n4 procs"
           }
         ]
       }

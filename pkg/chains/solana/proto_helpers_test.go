@@ -148,6 +148,30 @@ func TestEventSignatureConverters(t *testing.T) {
 	})
 }
 
+func TestValidateErrorValueIsBounded(t *testing.T) {
+	oversized := mkBytes(64*1024, 0x01)
+	assertBounded := func(t *testing.T, err error) {
+		t.Helper()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "value=")
+		require.Less(t, len(err.Error()), 512,
+			"error length must not grow with a %d-byte wrong-length input", len(oversized))
+	}
+
+	t.Run("public key", func(t *testing.T) {
+		_, err := conv.ConvertPublicKeyFromProto(oversized)
+		assertBounded(t, err)
+	})
+	t.Run("signature", func(t *testing.T) {
+		_, err := conv.ConvertSignatureFromProto(oversized)
+		assertBounded(t, err)
+	})
+	t.Run("hash", func(t *testing.T) {
+		_, err := conv.ConvertHashFromProto(oversized)
+		assertBounded(t, err)
+	})
+}
+
 func TestConvertExpressionsFromProto_Errors(t *testing.T) {
 	testCases := []struct {
 		Name          string

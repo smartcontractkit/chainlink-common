@@ -159,3 +159,7 @@ require (
 retract v1.3.0 // accidentally published
 
 retract v1.3.1 // exists only to retract v1.3.0
+
+retract v1.4.0 // accidentally published
+
+retract v1.4.1 // exists only to retract v1.4.0

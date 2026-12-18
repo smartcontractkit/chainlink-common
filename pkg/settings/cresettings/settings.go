@@ -377,13 +377,14 @@ var Default = Schema{
 		// cover "now" only after FeatureRequestHashIncludeWorkflowTag is muted
 		// on every DON member, so DBs can heal without producing tag-driven
 		// hash divergence during the fill window.
-		FeatureWorkflowTagBackfillActivePeriod:           disabledFeatureTimeRange,
-		FeatureConsensusStricterMedianQuorumActivePeriod: disabledFeatureTimeRange,
-		FeatureConsensusIncludeAllTimestampsActivePeriod: disabledFeatureTimeRange,
-		FeatureVaultGetSecretsDirectlyActivePeriod:       disabledFeatureTimeRange,
-		FeatureShadowTriggerModeActivePeriod:             disabledFeatureTimeRange,
-		FeatureTriggerConsensusEnabledActivePeriod:       disabledFeatureTimeRange,
-		FeatureExecutionMetadataActivePeriod:             disabledFeatureTimeRange,
+		FeatureWorkflowTagBackfillActivePeriod:               disabledFeatureTimeRange,
+		FeatureConsensusStricterMedianQuorumActivePeriod:     disabledFeatureTimeRange,
+		FeatureConsensusIncludeAllTimestampsActivePeriod:     disabledFeatureTimeRange,
+		FeatureVaultGetSecretsDirectlyActivePeriod:           disabledFeatureTimeRange,
+		FeatureShadowTriggerModeActivePeriod:                 disabledFeatureTimeRange,
+		FeatureTriggerConsensusEnabledActivePeriod:           disabledFeatureTimeRange,
+		FeatureExecutionMetadataActivePeriod:                 disabledFeatureTimeRange,
+		FeatureConfidentialWorkflowEventMetadataActivePeriod: disabledFeatureTimeRange,
 	},
 }
 
@@ -688,6 +689,14 @@ type Workflows struct {
 	// PerWorkflow.ExecutionTimestampsEnabled; without an execution timestamp it stays off. Subscribe
 	// requests have no execution timestamp, so the node's local clock is used for them.
 	FeatureExecutionMetadataActivePeriod Setting[Range[config.Timestamp]] `featureflag:"true"`
+	// FeatureConfidentialWorkflowEventMetadataActivePeriod is the window in which the engine
+	// populates the workflow registry address, registry chain selector and engine version on
+	// RequestMetadata for confidential-workflows capability requests, so events re-emitted by the
+	// confidential compute host carry them. The fields change the request bytes that confidential
+	// workflows hash across nodes, so the window is checked against the execution timestamp (DON
+	// time) and every node switches at the same moment. Enable it only after every node in the
+	// workflow DON runs a version that populates them.
+	FeatureConfidentialWorkflowEventMetadataActivePeriod Setting[Range[config.Timestamp]] `featureflag:"true"`
 }
 
 type cronTrigger struct {

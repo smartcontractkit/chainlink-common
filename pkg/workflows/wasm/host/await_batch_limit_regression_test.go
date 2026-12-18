@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/bytecodealliance/wasmtime-go/v50"
+	"github.com/bytecodealliance/wasmtime-go/v51"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"

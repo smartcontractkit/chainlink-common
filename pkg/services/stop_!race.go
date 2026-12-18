@@ -4,7 +4,7 @@ package services
 
 import "context"
 
-// CtxCancel cancels a [context.Context] when StopChan is closed.
+// CtxCancel cancels a [context.Context] when s is closed.
 // Returns ctx and cancel unmodified, for convenience.
 func (s StopRChan) CtxCancel(ctx context.Context, cancel context.CancelFunc) (context.Context, context.CancelFunc) {
 	go func() {

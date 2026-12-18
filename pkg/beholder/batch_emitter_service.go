@@ -108,19 +108,18 @@ func newChipIngressBatchEmitterService(client chipingress.Client, cfg Config, lg
 		return nil, fmt.Errorf("failed to create batch client: %w", err)
 	}
 
+	svc, eng := services.NewEngine("ChipIngressBatchEmitterService", lggr)
 	e := &ChipIngressBatchEmitterService{
+		Service:     svc,
+		eng:         eng,
 		batchClient: batchClient,
 		clientName:  clientName,
 		domain:      domain,
 		errorLogs:   newErrorLogLimiter(errorLogInterval),
 		metrics:     metrics,
 	}
-
-	e.Service, e.eng = services.Config{
-		Name:  "ChipIngressBatchEmitterService",
-		Start: e.start,
-		Close: e.stop,
-	}.NewServiceEngine(lggr)
+	eng.OnStart(e.start)
+	eng.OnClose(e.stop)
 
 	return e, nil
 }

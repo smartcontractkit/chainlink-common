@@ -5,7 +5,8 @@ import (
 	"sync"
 )
 
-// WaitGroup is like [sync.WaitGroup], but TryAdd may be called after Wait and will return error rather than cause a race.
+// WaitGroup is like [sync.WaitGroup], but [WaitGroup.TryAdd] may be called after [WaitGroup.Wait]
+// and will return an error rather than cause a race.
 // This is useful for situations where you want to wait for ongoing operations while blocking any new operations, like a Close() method.
 type WaitGroup struct {
 	mu      sync.Mutex
@@ -16,8 +17,8 @@ type WaitGroup struct {
 
 func (t *WaitGroup) ensureCond() { t.cond.L = &t.mu }
 
-// TryAdd increments the internal count by n, or returns an error if Wait has already been called.
-// If successful, Done must be called n times when complete.
+// TryAdd increments the internal count by n, or returns an error if [WaitGroup.Wait] has already been called.
+// If successful, [WaitGroup.Done] must be called n times when complete.
 func (t *WaitGroup) TryAdd(n int) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -42,7 +43,7 @@ func (t *WaitGroup) Done() {
 	}
 }
 
-// Wait halts future additions and then blocks until all Done calls complete.
+// Wait halts future [WaitGroup.TryAdd] calls and then blocks until all [WaitGroup.Done] calls complete.
 func (t *WaitGroup) Wait() {
 	t.mu.Lock()
 	defer t.mu.Unlock()

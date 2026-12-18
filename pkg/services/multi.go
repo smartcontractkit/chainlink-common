@@ -8,20 +8,20 @@ import (
 	"sync"
 )
 
-// StartClose is a subset of the Service interface.
+// StartClose is a subset of the [Service] interface.
 type StartClose interface {
 	Start(context.Context) error
 	Close() error
 }
 
-// MultiStart is a utility for starting multiple services together.
-// The set of started services is tracked internally, so that they can be closed if any single service fails to start.
+// MultiStart is a utility for starting multiple [StartClose] services sequentially.
+// Started services are tracked internally so they can be closed in reverse order if any service fails to start.
 type MultiStart struct {
 	started []StartClose
 }
 
-// Start attempts to Start all services. If any service fails to start, the previously started services will be
-// Closed, and an error returned.
+// Start attempts to start all services in srvcs in order. If any service fails to start,
+// previously started services are closed via [MultiStart.Close] and the combined error is returned.
 func (m *MultiStart) Start(ctx context.Context, srvcs ...StartClose) (err error) {
 	for _, s := range srvcs {
 		err = m.start(ctx, s)
@@ -51,20 +51,19 @@ func (m *MultiStart) Close() (err error) {
 	return
 }
 
-// CloseBecause calls Close and returns reason along with any additional errors.
+// CloseBecause calls [MultiStart.Close] and returns reason joined with any close errors.
 func (m *MultiStart) CloseBecause(reason error) (err error) {
 	return errors.Join(reason, m.Close())
 }
 
-// CloseAll closes all elements concurrently.
-// Use this when you have various different types of io.Closer.
+// CloseAll closes all elements concurrently and joins any returned errors.
+// Use this when you have heterogeneous types implementing [io.Closer].
 func CloseAll(cs ...io.Closer) error {
 	return multiCloser[io.Closer](cs).Close()
 }
 
-// MultiCloser returns an io.Closer which closes all elements concurrently.
-// Use this when you have a slice of a type which implements io.Closer.
-// []io.Closer can be cast directly to MultiCloser.
+// MultiCloser returns an [io.Closer] that closes all elements in cs concurrently and joins any errors.
+// Use this when you have a slice of a concrete type implementing [io.Closer]; for mixed types, see [CloseAll].
 func MultiCloser[C io.Closer](cs []C) io.Closer {
 	return multiCloser[C](cs)
 }

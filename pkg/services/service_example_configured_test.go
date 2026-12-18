@@ -64,27 +64,24 @@ func (c *configured) do(ctx context.Context) {
 }
 
 func newFakeService(lggr logger.Logger, name string) services.Service {
-	return services.Config{Name: name}.NewService(lggr)
+	return services.New(name, lggr)
 }
 
 func NewConfigured(lggr logger.Logger) services.Service {
+	svc, eng := services.NewEngine("Configured", lggr)
 	e := &configured{
-		workCh: make(chan func() (string, error)),
+		Service: svc,
+		eng:     eng,
+		subA:    eng.AddSub(newFakeService(eng, "Sub-service-A")),
+		subB:    eng.AddSub(newFakeService(eng, "Sub-service-B")),
+		workCh:  make(chan func() (string, error)),
 	}
-	e.Service, e.eng = services.Config{
-		Name:  "Configured",
-		Start: e.start,
-		Close: e.close,
-		NewSubServices: func(lggr logger.Logger) []services.Service {
-			e.subA = newFakeService(lggr, "Sub-service-A")
-			e.subB = newFakeService(lggr, "Sub-service-B")
-			return []services.Service{e.subA, e.subB}
-		},
-	}.NewServiceEngine(lggr)
+	eng.OnStart(e.start)
+	eng.OnClose(e.close)
 	return e
 }
 
-func ExampleConfig_NewService() {
+func ExampleNewEngine() {
 	lggr, err := Logger()
 	if err != nil {
 		fmt.Println("Failed to create logger:", err)

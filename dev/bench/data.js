@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797626209333,
+  "lastUpdate": 1797637744984,
   "repoUrl": "https://github.com/smartcontractkit/chainlink-common",
   "entries": {
     "Benchmark": [
@@ -67860,6 +67860,66 @@ window.BENCHMARK_DATA = {
             "value": 96797,
             "unit": "ns/op",
             "extra": "12337 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "41898282+github-actions[bot]@users.noreply.github.com",
+            "name": "github-actions[bot]",
+            "username": "github-actions[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3d22fccfea3bcf24c390bf3c0260264d3bc0ba55",
+          "message": "bump dependencies (#2603)\n\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-18T23:34:08Z",
+          "tree_id": "ad7f7d246b1c345e6d4530776c5fd73c5b1f8ba9",
+          "url": "https://github.com/smartcontractkit/chainlink-common/commit/3d22fccfea3bcf24c390bf3c0260264d3bc0ba55"
+        },
+        "date": 1797637742109,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkKeystore_Sign/nop/in-process",
+            "value": 816.5,
+            "unit": "ns/op",
+            "extra": "1466179 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/nop/out-of-process",
+            "value": 125063,
+            "unit": "ns/op",
+            "extra": "8485 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/in-process",
+            "value": 902.3,
+            "unit": "ns/op",
+            "extra": "1273825 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/out-of-process",
+            "value": 103259,
+            "unit": "ns/op",
+            "extra": "9840 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/in-process",
+            "value": 25655,
+            "unit": "ns/op",
+            "extra": "46815 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/out-of-process",
+            "value": 152683,
+            "unit": "ns/op",
+            "extra": "7699 times\n4 procs"
           }
         ]
       }

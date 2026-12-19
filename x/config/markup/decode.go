@@ -19,8 +19,9 @@ import (
 //
 // A key the document leaves out leaves v's own value alone, so defaults can stay in code; only pointer sections on the
 // way to a set field are allocated, so an untouched optional *struct stays nil. A map's entries merge by key over the
-// field's own value, as they do over a default at every cli source.
-func Decode(lang Markup, ext string, data []byte, v any) error {
+// field's own value, as they do over a default at every cli source. With [ZeroIsUnset], a zero value in the document
+// is unset, so v's own value applies.
+func Decode(lang Markup, ext string, data []byte, v any, opts ...DecodeOption) error {
 	if lang == nil {
 		return Err
 	}
@@ -35,6 +36,10 @@ func Decode(lang Markup, ext string, data []byte, v any) error {
 	}
 
 	w := keyWalker{lang: lang, keys: &decode.KeyNode{}}
+	for _, o := range opts {
+		w.zeroIsUnset = w.zeroIsUnset || o.zeroIsUnset
+	}
+
 	if err := w.walk(rv.Type(), nil, nil, []reflect.Type{rv.Type()}); err != nil {
 		return err
 	}
@@ -52,9 +57,14 @@ func Decode(lang Markup, ext string, data []byte, v any) error {
 			continue
 		}
 
-		val, err := decode.FromFile(leaf.goType, raw)
+		// Gates every zero check for the leaf, as FromFile's own recursion gates each field of a struct it holds.
+		val, unset, err := decode.FromFile(leaf.goType, raw, leaf.zero)
 		if err != nil {
 			return fmt.Errorf("%s: %w", strings.Join(leaf.fileKey, "."), err)
+		}
+
+		if unset {
+			continue
 		}
 
 		f := decode.AllocateField(rv, leaf.goPath)
@@ -67,7 +77,7 @@ func Decode(lang Markup, ext string, data []byte, v any) error {
 		}
 
 		if decode.MergesByKey(f.Type(), lang) {
-			f.Set(decode.MergeMaps(f.Type(), f, val))
+			f.Set(decode.MergeMaps(f.Type(), leaf.zero, f, val))
 		} else {
 			f.Set(val)
 		}
@@ -101,11 +111,25 @@ func Decode(lang Markup, ext string, data []byte, v any) error {
 	return errors.Join(errs...)
 }
 
+// DecodeOption customizes one [Decode] call.
+type DecodeOption struct {
+	zeroIsUnset bool
+}
+
+// ZeroIsUnset treats a zero value in the document as unset, so v's own value applies: a text is unset when empty, and
+// any other scalar when it decodes to zero, such as 0 or "0s". A map's entry merges field by field, so an entry's
+// zeros leave v's own value too. Bools, pointers, maps, slices and structs are never unset whole.
+func ZeroIsUnset() DecodeOption {
+	return DecodeOption{zeroIsUnset: true}
+}
+
 // fileLeaf is one settable field of v: fileKey names it in a document, goPath and goType name it in v.
 type fileLeaf struct {
 	fileKey []string
 	goPath  []string
 	goType  reflect.Type
+	// zero gates every zero check for the leaf, as FromFile's own recursion gates each field of a struct it holds.
+	zero bool
 }
 
 // keyWalker builds a struct's key tree in keys and its leaves in leaves, as the cli builds one for a command's structs.
@@ -113,6 +137,8 @@ type keyWalker struct {
 	lang   Markup
 	keys   *decode.KeyNode
 	leaves []fileLeaf
+	// zeroIsUnset widens a text leaf's file slot to string and skips its zero, so v's own value applies.
+	zeroIsUnset bool
 }
 
 // A field the markup flattens adds no key segment, a field it never reads is left out, and two fields one document key
@@ -139,7 +165,7 @@ func (w *keyWalker) walk(t reflect.Type, fileKey, goPath []string, ancestors []r
 		// A struct already being walked is a leaf, so a recursive type can't walk forever.
 		if decode.IsDiscard(f.Type) || elem.Kind() != reflect.Struct || w.lang.IsLeaf(f.Type) || w.lang.IsLeaf(elem) ||
 			slices.Contains(ancestors, elem) {
-			fileType, err := decode.FileValueType(elem, w.lang)
+			fileType, err := decode.FileValueType(elem, w.lang, decode.FieldZeroIsUnset(f, w.zeroIsUnset))
 			if err != nil {
 				return fmt.Errorf("%s: %w", f.Name, err)
 			}
@@ -148,7 +174,9 @@ func (w *keyWalker) walk(t reflect.Type, fileKey, goPath []string, ancestors []r
 				return err
 			}
 
-			w.leaves = append(w.leaves, fileLeaf{childKey, fieldPath, elem})
+			w.leaves = append(w.leaves, fileLeaf{
+				fileKey: childKey, goPath: fieldPath, goType: elem, zero: decode.FieldZeroIsUnset(f, w.zeroIsUnset),
+			})
 			continue
 		}
 

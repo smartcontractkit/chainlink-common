@@ -66,6 +66,9 @@ type leafKey struct {
 
 	// required is a `required` rule on the field, which a profile's help leaves to the sources.
 	required bool
+
+	// zero gates [Options].ZeroIsUnset for the field: false for a pointer, whose presence is never unset.
+	zero bool
 }
 
 type typedEntry[T any] struct {
@@ -120,10 +123,12 @@ func (e *typedEntry[T]) envVars(k leafKey) []string {
 	return names
 }
 
-// sourcedValue is a value a source set, with the source it came from.
+// sourcedValue is a value a source set, with the source it came from. unset marks a zero that [Options].ZeroIsUnset
+// leaves unset for the field.
 type sourcedValue struct {
 	value  reflect.Value
 	source Source
+	unset  bool
 }
 
 // Highest precedence first. An env var parses as the flag would, so both accept the same input.
@@ -131,34 +136,40 @@ func (e *typedEntry[T]) sources(k leafKey, cc commandConfig) ([]sourcedValue, er
 	var vals []sourcedValue
 	if k.flag != nil {
 		if k.flag.Changed {
-			vals = append(vals, sourcedValue{k.value(), Source{SourceFlag, "--" + k.flagName}})
+			vals = append(vals, sourcedValue{k.value(), Source{SourceFlag, "--" + k.flagName}, e.zeroUnset(k, k.value())})
 		}
 
 		for _, name := range e.envVars(k) {
 			// Empty counts as unset, so a stray export can't blank a file value.
 			if s := os.Getenv(name); s != "" {
-				val, err := parseText(k.goType, s)
+				val, err := parseText(k.goType, s, e.b.opts.ZeroIsUnset)
 				if err != nil {
 					return nil, fmt.Errorf("invalid value %q for %s: %w", s, name, err)
 				}
 
-				vals = append(vals, sourcedValue{val, Source{SourceEnv, name}})
+				vals = append(vals, sourcedValue{val, Source{SourceEnv, name}, e.zeroUnset(k, val)})
 				break
 			}
 		}
 	}
 
 	if raw, ok := cc.keys.Lookup(cc.fileValues, k.fileKey); ok {
-		val, err := decode.FromFile(commentparsing.DerefType(k.goType), raw)
+		val, _, err := decode.FromFile(commentparsing.DerefType(k.goType), raw, k.zero)
 		if err != nil {
 			return nil, err
 		}
 
-		// Files are recorded as they are read, so only the value is needed here.
-		vals = append(vals, sourcedValue{val, Source{SourceFile, ""}})
+		// Overlay already dropped the file's zeros, and files are recorded as they are read, so only the value is
+		// needed here.
+		vals = append(vals, sourcedValue{val, Source{SourceFile, ""}, false})
 	}
 
 	return vals, nil
+}
+
+// zeroUnset reports whether val is a zero that [Options].ZeroIsUnset leaves unset for k.
+func (e *typedEntry[T]) zeroUnset(k leafKey, val reflect.Value) bool {
+	return k.zero && decode.UnsetZero(k.goType, val)
 }
 
 func (e *typedEntry[T]) validate() error {
@@ -267,6 +278,20 @@ func (e *typedEntry[T]) decode(cc commandConfig) error {
 			return fmt.Errorf("%s: %w", k.key, err)
 		}
 
+		// A zero that ZeroIsUnset leaves unset drops out, so the value beneath applies; a file's zero drops at Overlay
+		// and is named as it is read. Each ignored zero is named in Sources.
+		n := 0
+		for _, sv := range vals {
+			if sv.unset {
+				cc.sources.ignore(fieldPath(k.key), sv.source)
+				continue
+			}
+
+			vals[n] = sv
+			n++
+		}
+
+		vals = vals[:n]
 		if len(vals) == 0 {
 			continue
 		}
@@ -290,7 +315,7 @@ func (e *typedEntry[T]) decode(cc commandConfig) error {
 
 			t := f.Type()
 			supplied[k.key] = func(under reflect.Value) (reflect.Value, error) {
-				return decode.MergeMaps(t, append([]reflect.Value{under}, values...)...), nil
+				return decode.MergeMaps(t, k.zero, append([]reflect.Value{under}, values...)...), nil
 			}
 			v, err := supplied[k.key](f)
 			if err != nil {

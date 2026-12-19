@@ -156,7 +156,7 @@ func (s *Server) start(opts ...ServerOpt) error {
 
 	var healthCfg services.HealthCheckerConfig
 	healthCfg = promhealth.ConfigureHooks(healthCfg)
-	if bc := beholder.GetClient(); bc != nil {
+	if bc := s.telemetry.Client(); bc != nil {
 		var err error
 		healthCfg, err = otelhealth.ConfigureHooks(healthCfg, bc.Meter)
 		if err != nil {
@@ -194,7 +194,7 @@ func (s *Server) start(opts ...ServerOpt) error {
 	s.LimitsFactory.Logger = s.Logger.Named("LimitsFactory")
 	var meter otelmetric.Meter
 	var tracerProvider oteltrace.TracerProvider
-	if bc := beholder.GetClient(); bc != nil {
+	if bc := s.telemetry.Client(); bc != nil {
 		meter = bc.Meter
 		tracerProvider = bc.TracerProvider
 		s.LimitsFactory.Meter = bc.Meter
@@ -241,6 +241,8 @@ func (s *Server) start(opts ...ServerOpt) error {
 
 	return nil
 }
+
+func (s *Server) BeholderClient() *beholder.Client { return s.telemetry.Client() }
 
 // MeteringConfig returns the resourcemanager.Config for this server's EnvConfig,
 // injecting the server's own durable emitter (if durable emission is configured)

@@ -6,7 +6,6 @@ import (
 
 	"go.opentelemetry.io/otel"
 	otellog "go.opentelemetry.io/otel/log"
-	otellogglobal "go.opentelemetry.io/otel/log/global"
 	otelmetric "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -78,7 +77,7 @@ func (globalEmitter) Close() error { return nil }
 func SetGlobalOtelProviders() {
 	c := GetClient()
 	// Logger
-	otellogglobal.SetLoggerProvider(c.LoggerProvider)
+	otel.SetLoggerProvider(c.LoggerProvider)
 	// Tracer
 	otel.SetTracerProvider(c.TracerProvider)
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))

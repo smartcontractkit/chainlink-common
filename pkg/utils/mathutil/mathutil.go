@@ -31,6 +31,9 @@ func Min[V cmp.Ordered](first V, vals ...V) V {
 }
 
 func Avg[V constraints.Integer](arr ...V) (V, error) {
+	if len(arr) == 0 {
+		return 0, errors.New("empty input")
+	}
 	total := V(0)
 
 	for _, v := range arr {

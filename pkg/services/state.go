@@ -23,20 +23,20 @@ var (
 	ErrCannotStopUnstarted = errors.New("cannot stop unstarted service")
 )
 
-// StateMachine is a low-level primitive designed to be embedded in Service implementations.
-// Default implementations of Ready() and Healthy() are included, as well as StartOnce and StopOnce helpers for
-// implementing Service.Start and Service.Close.
+// StateMachine is a low-level primitive designed to be embedded in [Service] implementations.
+// Default implementations of [StateMachine.Ready] and [StateMachine.Healthy] are included, as well as
+// [StateMachine.StartOnce] and [StateMachine.StopOnce] helpers for implementing [Service.Start] and [Service.Close].
 //
-// See Config for a higher-level wrapper that extends StateMachine and that should be preferred when applicable.
+// See [New] or [NewEngine] for a higher-level wrapper that extends StateMachine and that should be preferred when applicable.
 type StateMachine struct {
 	state        atomic.Int32
 	sync.RWMutex // lock is held during startup/shutdown, RLock is held while executing functions dependent on a particular state
 
-	// SvcErrBuffer is an ErrorBuffer that let service owners track critical errors happening in the service.
+	// SvcErrBuffer is an [ErrorBuffer] that lets service owners track critical errors happening in the service.
 	//
-	// SvcErrBuffer.SetCap(int) Overrides buffer limit from defaultErrorBufferCap
-	// SvcErrBuffer.Append(error) Appends an error to the buffer
-	// SvcErrBuffer.Flush() error returns all tracked errors as a single joined error
+	// SvcErrBuffer.SetCap(int) overrides the buffer limit from defaultErrorBufferCap.
+	// SvcErrBuffer.Append(error) appends an error to the buffer.
+	// SvcErrBuffer.Flush() error returns all tracked errors as a single joined error.
 	SvcErrBuffer ErrorBuffer
 }
 
@@ -75,7 +75,9 @@ func (s state) String() string {
 	}
 }
 
-// StartOnce sets the state to Started
+// StartOnce transitions the state from Unstarted to Starting, runs fn under the write lock,
+// and transitions to Started if fn returns nil or StartFailed otherwise.
+// Returns an error if the service is not in the Unstarted state.
 func (once *StateMachine) StartOnce(name string, fn func() error) error {
 	// SAFETY: We do this compare-and-swap outside of the lock so that
 	// concurrent StartOnce() calls return immediately.
@@ -107,7 +109,10 @@ func (once *StateMachine) StartOnce(name string, fn func() error) error {
 	return err
 }
 
-// StopOnce sets the state to Stopped
+// StopOnce acquires the write lock, transitions the state from Started to Stopping, runs fn,
+// and transitions to Stopped if fn returns nil or StopFailed otherwise.
+// Returns an error wrapping [ErrAlreadyStopped] if already stopped, [ErrCannotStopUnstarted]
+// if unstarted, or a descriptive error for any other state.
 func (once *StateMachine) StopOnce(name string, fn func() error) error {
 	// SAFETY: We hold the lock here so that Stop blocks until StartOnce
 	// executes. This ensures that a very fast call to Stop will wait for the
@@ -146,7 +151,7 @@ func (once *StateMachine) StopOnce(name string, fn func() error) error {
 	return err
 }
 
-// State retrieves the current state
+// State returns the current lifecycle state name.
 func (once *StateMachine) State() string {
 	return once.loadState().String()
 }
@@ -155,7 +160,7 @@ func (once *StateMachine) loadState() state {
 	return state(once.state.Load())
 }
 
-// IfStarted runs the func and returns true only if started, otherwise returns false
+// IfStarted holds the state read lock, runs f only if the service is Started, and returns whether f ran.
 func (once *StateMachine) IfStarted(f func()) (ok bool) {
 	once.RLock()
 	defer once.RUnlock()
@@ -167,7 +172,7 @@ func (once *StateMachine) IfStarted(f func()) (ok bool) {
 	return false
 }
 
-// IfNotStopped runs the func and returns true if in any state other than Stopped
+// IfNotStopped holds the state read lock, runs f if the state is anything other than Stopped, and returns whether f ran.
 func (once *StateMachine) IfNotStopped(f func()) (ok bool) {
 	once.RLock()
 	defer once.RUnlock()
@@ -179,7 +184,7 @@ func (once *StateMachine) IfNotStopped(f func()) (ok bool) {
 	return true
 }
 
-// Ready returns ErrNotStarted if the state is not started.
+// Ready returns nil if the state is Started, or an error describing the current state otherwise.
 func (once *StateMachine) Ready() error {
 	state := once.loadState()
 	if state == stateStarted {
@@ -188,7 +193,8 @@ func (once *StateMachine) Ready() error {
 	return &errNotStarted{state: state}
 }
 
-// Healthy returns ErrNotStarted if the state is not started.
+// Healthy returns the flushed errors from SvcErrBuffer if the state is Started,
+// or an error describing the current state otherwise.
 // Override this per-service with more specific implementations.
 func (once *StateMachine) Healthy() error {
 	state := once.loadState()
@@ -198,7 +204,7 @@ func (once *StateMachine) Healthy() error {
 	return &errNotStarted{state: state}
 }
 
-// ErrorBuffer uses joinedErrors interface to join multiple errors into a single error.
+// ErrorBuffer joins up to a configured cap of recent errors into a single error via [errors.Join].
 // This is useful to track the most recent N errors in a service and flush them as a single error.
 type ErrorBuffer struct {
 	// buffer is a slice of errors
@@ -211,6 +217,7 @@ type ErrorBuffer struct {
 	mu sync.Mutex
 }
 
+// Flush joins all buffered errors with [errors.Join] and clears the buffer.
 func (eb *ErrorBuffer) Flush() (err error) {
 	eb.mu.Lock()
 	defer eb.mu.Unlock()
@@ -219,6 +226,7 @@ func (eb *ErrorBuffer) Flush() (err error) {
 	return
 }
 
+// Append records incoming in the buffer, discarding the oldest error if the cap is exceeded.
 func (eb *ErrorBuffer) Append(incoming error) {
 	eb.mu.Lock()
 	defer eb.mu.Unlock()
@@ -230,6 +238,7 @@ func (eb *ErrorBuffer) Append(incoming error) {
 	eb.buffer = append(eb.buffer, incoming)
 }
 
+// SetCap sets the maximum number of errors held by the buffer, truncating older entries if needed.
 func (eb *ErrorBuffer) SetCap(cap int) {
 	eb.mu.Lock()
 	defer eb.mu.Unlock()

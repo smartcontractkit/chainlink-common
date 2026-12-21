@@ -15,7 +15,7 @@ type simple struct {
 }
 
 func NewSimple(lggr logger.Logger) *simple {
-	return &simple{Service: services.Config{Name: "Example"}.NewService(lggr)}
+	return &simple{Service: services.New("Example", lggr)}
 }
 
 // The name makes sense for the test even though there's no ExampleService struct

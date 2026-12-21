@@ -280,7 +280,10 @@ func NewDurableEmitter(
 	if tp == nil {
 		tp = otel.GetTracerProvider()
 	}
+	svc, eng := services.NewEngine("DurableEmitter", lggr)
 	d := &DurableEmitter{
+		Service:           svc,
+		eng:               eng,
 		tracer:            tp.Tracer(tracerName),
 		store:             store,
 		isStoreQueue:      isQueue,
@@ -290,11 +293,8 @@ func NewDurableEmitter(
 		metrics:           m,
 		stopCh:            make(chan struct{}),
 	}
-	d.Service, d.eng = services.Config{
-		Name:  "DurableEmitter",
-		Start: d.start,
-		Close: d.stop,
-	}.NewServiceEngine(lggr)
+	eng.OnStart(d.start)
+	eng.OnClose(d.stop)
 
 	if cfg.InsertBatchSize > 0 && isStoreBatch {
 		d.batchInserter = bi

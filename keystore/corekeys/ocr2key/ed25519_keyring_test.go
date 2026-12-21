@@ -2,6 +2,7 @@ package ocr2key
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	cryptorand "crypto/rand"
 	"crypto/sha512"
 	"testing"
@@ -97,9 +98,10 @@ func TestStellarKeyBundle_Sign_Verify(t *testing.T) {
 // R' = [r]B + T2, with T2 the point of order 2. It satisfies the cofactored
 // (ZIP-215) equation but not the cofactorless one used by Aptos'
 // ed25519::signature_verify_strict.
-func torsionTweakedSignature(t *testing.T, kr *ed25519Keyring, msg []byte) []byte {
+func torsionTweakedSignature(t *testing.T, priv ed25519.PrivateKey, msg []byte) []byte {
 	t.Helper()
-	digest := sha512.Sum512(kr.privKey().Seed())
+	pub := priv.Public().(ed25519.PublicKey)
+	digest := sha512.Sum512(priv.Seed())
 	a, err := edwards25519.NewScalar().SetBytesWithClamping(digest[:32])
 	require.NoError(t, err)
 
@@ -124,7 +126,7 @@ func torsionTweakedSignature(t *testing.T, kr *ed25519Keyring, msg []byte) []byt
 
 	h := sha512.New()
 	h.Write(REnc)
-	h.Write(kr.pubKey)
+	h.Write(pub)
 	h.Write(msg)
 	k, err := edwards25519.NewScalar().SetUniformBytes(h.Sum(nil))
 	require.NoError(t, err)
@@ -132,8 +134,8 @@ func torsionTweakedSignature(t *testing.T, kr *ed25519Keyring, msg []byte) []byt
 	S := edwards25519.NewScalar().MultiplyAdd(k, a, r)
 	sig := append(append([]byte{}, REnc...), S.Bytes()...)
 	// Sanity check: the ZIP-215 verifier accepts this signature.
-	require.True(t, ed25519consensus.Verify(kr.pubKey, msg, sig))
-	return concatBytes(kr.PublicKey(), sig)
+	require.True(t, ed25519consensus.Verify(pub, msg, sig))
+	return concatBytes(pub, sig)
 }
 
 func TestAptosKeyRing_VerifyStrict(t *testing.T) {
@@ -145,7 +147,7 @@ func TestAptosKeyRing_VerifyStrict(t *testing.T) {
 	t.Run("rejects torsion-tweaked R", func(t *testing.T) {
 		msg, err := kr.reportToSigData(ctx, report)
 		require.NoError(t, err)
-		sig := torsionTweakedSignature(t, kr, msg)
+		sig := torsionTweakedSignature(t, kr.privKey(), msg)
 		require.False(t, kr.Verify(kr.PublicKey(), ctx, report, sig))
 	})
 

@@ -192,13 +192,13 @@ func (s *Server) start(opts ...ServerOpt) error {
 	}
 
 	s.LimitsFactory.Logger = s.Logger.Named("LimitsFactory")
+	s.LimitsFactory.Settings = s.cfg.settingsGetter
 	var meter otelmetric.Meter
 	var tracerProvider oteltrace.TracerProvider
 	if bc := s.telemetry.Client(); bc != nil {
 		meter = bc.Meter
 		tracerProvider = bc.TracerProvider
 		s.LimitsFactory.Meter = bc.Meter
-		s.LimitsFactory.Settings = s.cfg.settingsGetter
 	}
 
 	if s.EnvConfig.ChipIngressDurableEmitterEnabled && s.EnvConfig.ChipIngressEndpoint != "" {

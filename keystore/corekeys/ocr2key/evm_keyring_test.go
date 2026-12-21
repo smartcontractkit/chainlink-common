@@ -4,9 +4,11 @@ import (
 	"bytes"
 	cryptorand "crypto/rand"
 	"math"
+	"math/big"
 	"math/rand"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -166,4 +168,39 @@ func mustRandBytes(n int) (b []byte) {
 		panic(err)
 	}
 	return
+}
+
+// malleateSecp256k1 returns the high-S twin (R, N-S, V^1) of a signature,
+// which recovers to the same public key.
+func malleateSecp256k1(t *testing.T, sig []byte) []byte {
+	t.Helper()
+	require.Len(t, sig, crypto.SignatureLength)
+	out := bytes.Clone(sig)
+	s := new(big.Int).SetBytes(sig[32:64])
+	new(big.Int).Sub(crypto.S256().Params().N, s).FillBytes(out[32:64])
+	out[64] ^= 1
+	return out
+}
+
+func TestEvmVerifyBlob_MatchesEcrecover(t *testing.T) {
+	kr, err := newEVMKeyring(cryptorand.Reader)
+	require.NoError(t, err)
+	msg := ReportToSigData(ocrtypes.ReportContext{}, ocrtypes.Report("report"))
+	sig, err := kr.SignBlob(msg)
+	require.NoError(t, err)
+	require.True(t, EvmVerifyBlob(kr.PublicKey(), msg, sig))
+
+	t.Run("accepts high-S like ecrecover", func(t *testing.T) {
+		require.True(t, EvmVerifyBlob(kr.PublicKey(), msg, malleateSecp256k1(t, sig)))
+	})
+
+	t.Run("rejects recovery id > 1", func(t *testing.T) {
+		bad := bytes.Clone(sig)
+		bad[64] += 2
+		require.False(t, EvmVerifyBlob(kr.PublicKey(), msg, bad))
+	})
+
+	t.Run("rejects wrong length", func(t *testing.T) {
+		require.False(t, EvmVerifyBlob(kr.PublicKey(), msg, append(bytes.Clone(sig), 0)))
+	})
 }

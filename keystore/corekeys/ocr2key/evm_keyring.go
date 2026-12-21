@@ -118,7 +118,18 @@ func (ekr *evmKeyring) Unmarshal(in []byte) error {
 	return nil
 }
 
+// EvmVerifyBlob verifies a 65-byte [R || S || V] secp256k1 signature over b
+// and checks that it recovers to the address pubkey.
+//
+// It matches the onchain ecrecover-based verifiers: those pass V+27 to
+// ecrecover, which rejects recovery ids 2 and 3 even though crypto.SigToPub
+// accepts them, so V must be 0 or 1. High-S signatures are accepted, as
+// ecrecover accepts them too.
 func EvmVerifyBlob(pubkey types.OnchainPublicKey, b, sig []byte) bool {
+	// SigToPub already rejects R and S outside [1, N).
+	if len(sig) != crypto.SignatureLength || sig[crypto.RecoveryIDOffset] > 1 {
+		return false
+	}
 	authorPubkey, err := crypto.SigToPub(b, sig)
 	if err != nil {
 		return false

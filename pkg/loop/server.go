@@ -242,7 +242,16 @@ func (s *Server) start(opts ...ServerOpt) error {
 	return nil
 }
 
-func (s *Server) BeholderClient() *beholder.Client { return s.telemetry.Client() }
+// BeholderClient returns the server's Beholder client, or a no-op client when
+// telemetry is not configured.
+func (s *Server) BeholderClient() *beholder.Client {
+	if s.telemetry != nil {
+		if bc := s.telemetry.Client(); bc != nil {
+			return bc
+		}
+	}
+	return beholder.NewNoopClient()
+}
 
 // MeteringConfig returns the resourcemanager.Config for this server's EnvConfig,
 // injecting the server's own durable emitter (if durable emission is configured)

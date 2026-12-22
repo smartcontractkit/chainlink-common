@@ -206,8 +206,6 @@ func TestEmitState_Action(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(emitter.calls[0].body, &record))
 	assert.Equal(t, meteringpb.MeterAction_METER_ACTION_STATE_UPDATE, record.GetAction())
 	require.Len(t, record.GetUtilizations(), 1)
-	// The state fact's value is informational zero; the observed level rides
-	// in the event ID.
 	assert.Equal(t, "0", record.GetUtilizations()[0].GetValue())
 	assert.Equal(t, "wf-state|0|wf-1:1700000000|1700000000|85", record.GetUtilizations()[0].GetEventId())
 	assert.Equal(t, "operations", record.GetUtilizations()[0].GetResourceType())

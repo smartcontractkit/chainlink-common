@@ -252,6 +252,7 @@ flowchart
         PerWorkflow.FeatureConsensusIncludeAllTimestampsActivePeriod[/PerWorkflow.FeatureConsensusIncludeAllTimestampsActivePeriod\]:::gate
         PerWorkflow.FeatureVaultGetSecretsDirectlyActivePeriod[/PerWorkflow.FeatureVaultGetSecretsDirectlyActivePeriod\]:::gate
         PerWorkflow.FeatureExecutionMetadataActivePeriod[/PerWorkflow.FeatureExecutionMetadataActivePeriod\]:::gate
+        PerWorkflow.FeatureConfidentialWorkflowEventMetadataActivePeriod[/PerWorkflow.FeatureConfidentialWorkflowEventMetadataActivePeriod\]:::gate
 
         PerWorkflow.ExecutionTimestampsEnabled-->PerWorkflow.ExecutionTimeout-->PerWorkflow.ExecutionResponseLimit-->PerWorkflow.ExecutionResponseLimitEnforced
     end

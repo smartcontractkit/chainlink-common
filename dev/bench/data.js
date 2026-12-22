@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797873688273,
+  "lastUpdate": 1797960066268,
   "repoUrl": "https://github.com/smartcontractkit/chainlink-common",
   "entries": {
     "Benchmark": [
@@ -68100,6 +68100,66 @@ window.BENCHMARK_DATA = {
             "value": 96462,
             "unit": "ns/op",
             "extra": "12362 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "dylan.tinianov@smartcontract.com",
+            "name": "Dylan Tinianov",
+            "username": "DylanTinianov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "946a43001a3aef66259dd25cf03a2a6708b0d0bf",
+          "message": "Workflow Pause: Resource Manager Emit State (#2605)\n\n* feat(resourcemanager): add EmitState for METER_ACTION_WORKFLOW_STATE records\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n\n* fix: follow METER_ACTION_STATE_UPDATE rename in protos\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n\n* docs: condense EmitState comment, drop restated test comment\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n\n* build: bump chainlink-protos to latest merged workflow-state commit\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n\n* build: tidy go.sum after protos bump\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Code <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T17:08:05Z",
+          "tree_id": "9a63a0c1d87cf93da66cc4e41f38c8eeac41d8e7",
+          "url": "https://github.com/smartcontractkit/chainlink-common/commit/946a43001a3aef66259dd25cf03a2a6708b0d0bf"
+        },
+        "date": 1797960062763,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkKeystore_Sign/nop/in-process",
+            "value": 241.3,
+            "unit": "ns/op",
+            "extra": "4537279 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/nop/out-of-process",
+            "value": 28052,
+            "unit": "ns/op",
+            "extra": "43470 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/in-process",
+            "value": 238.6,
+            "unit": "ns/op",
+            "extra": "5031450 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/hex/out-of-process",
+            "value": 27718,
+            "unit": "ns/op",
+            "extra": "43335 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/in-process",
+            "value": 15018,
+            "unit": "ns/op",
+            "extra": "79832 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkKeystore_Sign/ed25519/out-of-process",
+            "value": 52097,
+            "unit": "ns/op",
+            "extra": "22822 times\n4 procs"
           }
         ]
       }

@@ -72,3 +72,8 @@ func TestMedian(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, 0, v)
 }
+
+func TestAvgEmptyInput(t *testing.T) {
+	_, err := Avg[int]()
+	assert.ErrorContains(t, err, "empty input")
+}

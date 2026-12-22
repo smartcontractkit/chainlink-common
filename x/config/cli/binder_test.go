@@ -2,6 +2,9 @@ package cli
 
 import (
 	"encoding"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -96,6 +99,45 @@ func TestRegisterRejectsAnExistingConfigFlag(t *testing.T) {
 			require.ErrorContains(t, newBinder(t, testOptions).Register(root, &BasicConfig{}), "flag --config is already defined on app")
 		})
 	}
+}
+
+// A JSON-only byte-slice type may decode from a markup's files, but a flag or env var would keep the text's own
+// bytes, so it gets neither under any markup, as a field or inside a collection.
+func TestJSONOnlyByteSlicesGetNoFlag(t *testing.T) {
+	type jsonConfig struct{ Raw json.RawMessage }
+
+	type jsonCollections struct {
+		RawList []json.RawMessage
+		RawMap  map[string]json.RawMessage
+	}
+
+	type hexCollections struct {
+		HexList []hexBytes
+		HexMap  map[string]hexBytes
+	}
+
+	for name, opts := range map[string]Options{
+		"yaml": {Markup: yamlmarkup.New(), Prefixes: []string{"TEST"}},
+		"toml": {Markup: tomlmarkup.New(), Prefixes: []string{"TEST"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Nil(t, flagsOf(t, &jsonConfig{}, opts).Lookup("raw"))
+			flags := flagsOf(t, &jsonCollections{}, opts)
+			assert.Nil(t, flags.Lookup("raw-list"))
+			assert.Nil(t, flags.Lookup("raw-map"))
+			flags = flagsOf(t, &hexCollections{}, opts)
+			assert.NotNil(t, flags.Lookup("hex-list"))
+			assert.NotNil(t, flags.Lookup("hex-map"))
+		})
+	}
+}
+
+type hexBytes []byte
+
+func (b *hexBytes) UnmarshalText(text []byte) error {
+	d, err := hex.DecodeString(string(text))
+	*b = d
+	return err
 }
 
 func TestConfigFilesHoldOnlyTheCommandsKeys(t *testing.T) {
@@ -373,6 +415,19 @@ func TestPersistentHooks(t *testing.T) {
 		require.NoError(t, root.Execute())
 		assert.True(t, called)
 	})
+}
+
+func TestNamespacesListsRegisteredNamespaces(t *testing.T) {
+	root := newRoot(t)
+	sub := &cobra.Command{Use: "sub", RunE: func(*cobra.Command, []string) error { return nil }}
+	root.AddCommand(sub)
+	b := newBinder(t, testOptions)
+	require.NoError(t, b.Register(root, &BasicConfig{}))
+	require.NoError(t, b.RegisterInNamespace(root, "Second", &RequiredField{}))
+	require.NoError(t, b.RegisterInNamespace(sub, "First", &BasicConfig{}))
+	require.NoError(t, b.RegisterInNamespace(sub, "Second", &RequiredField{}))
+
+	assert.Equal(t, []string{"First", "Second"}, b.Namespaces())
 }
 
 func TestUndocumentedListsFlagsWithoutHelp(t *testing.T) {
@@ -721,6 +776,70 @@ func TestValidationErrorsInsideAListOrMapUseConfigKeys(t *testing.T) {
 			assert.NotContains(t, err.Error(), "Key: ")
 		})
 	}
+}
+
+type validatedInt int
+
+func (v validatedInt) ValidateConfig() error {
+	if v == 9 {
+		return errors.New("int is not ok")
+	}
+
+	return nil
+}
+
+type validatedTagged struct {
+	Port uint16 `validate:"gt=100"`
+}
+
+func (validatedTagged) ValidateConfig() error { return errors.New("should not be called") }
+
+var validatedCalls int
+
+type countedEntry struct{}
+
+func (countedEntry) ValidateConfig() error { validatedCalls++; return nil }
+
+type countedMap map[uint32]countedEntry
+
+func (countedMap) ValidateConfig() error { return errors.New("map is not ok") }
+
+type validatedRootConfig struct{ Value string }
+
+func (validatedRootConfig) ValidateConfig() error { return errors.New("root is not ok") }
+
+func TestValidated(t *testing.T) {
+	type hasValidated struct {
+		Named validatedInt
+		Map   countedMap
+	}
+
+	t.Run("named and set by its sources", func(t *testing.T) {
+		var c hasValidated
+		require.EqualError(t, run(t, &c, testOptions, "--named", "9"),
+			"invalid configuration: Named: int is not ok; set it with --named, TEST_NAMED, Named in a config file\n"+
+				"Map: map is not ok; set it with Map in a config file")
+	})
+
+	t.Run("a map type under its own key", func(t *testing.T) {
+		validatedCalls = 0
+		var c hasValidated
+		require.EqualError(t, run(t, &c, testOptions, "--config", writeConfig(t, "[Map]\n16 = {}\n")),
+			"invalid configuration: Map: map is not ok; set it with Map in a config file")
+		// The entry validated fine, and each Validated value is called once.
+		assert.Equal(t, 1, validatedCalls)
+	})
+
+	t.Run("the root has no sources", func(t *testing.T) {
+		require.EqualError(t, run(t, &validatedRootConfig{}, testOptions), "invalid configuration: root is not ok")
+	})
+
+	t.Run("the tags are checked first", func(t *testing.T) {
+		var c validatedTagged
+		err := run(t, &c, testOptions, "--port", "1")
+		require.ErrorContains(t, err, "Port failed on the 'gt=100' tag")
+		assert.NotContains(t, err.Error(), "should not be called")
+	})
 }
 
 func TestRepeatedListFlagAppends(t *testing.T) {

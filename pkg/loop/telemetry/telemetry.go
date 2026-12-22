@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/prometheus/client_golang/prometheus"
 	prombridge "go.opentelemetry.io/contrib/bridges/prometheus"
@@ -19,9 +20,7 @@ import (
 
 func (c TelemetryConfig) tracingConfig(lggr logger.Logger, appID string) TracingConfig {
 	attrs := make(map[string]string, len(c.TracingAttributes)+1)
-	for k, v := range c.TracingAttributes {
-		attrs[k] = v
-	}
+	maps.Copy(attrs, c.TracingAttributes)
 	if appID != "" {
 		attrs[string(semconv.ServiceInstanceIDKey)] = appID
 	}
@@ -134,9 +133,7 @@ func NewTelemetry(lggr logger.Logger, cfg TelemetryConfig, appID string, otelVie
 		if err := SetupTracing(tracing); err != nil {
 			return nil, fmt.Errorf("failed to setup tracing: %w", err)
 		}
-		t := &Telemetry{}
-		t.Service, _ = services.Config{Name: "Telemetry"}.NewServiceEngine(lggr)
-		return t, nil
+		return &Telemetry{Service: services.New("Telemetry", lggr)}, nil
 	}
 
 	bcfg, err := cfg.beholderConfig(lggr, tracing, otelViews)
@@ -157,19 +154,15 @@ func NewTelemetry(lggr logger.Logger, cfg TelemetryConfig, appID string, otelVie
 }
 
 func newTelemetry(lggr logger.Logger, client *beholder.Client) *Telemetry {
-	t := &Telemetry{client: client}
-	t.Service, _ = services.Config{
-		Name: "Telemetry",
-		NewSubServices: func(logger.Logger) []services.Service {
-			return []services.Service{client}
-		},
-		// Sub-services start first, so the client is running by the time it's installed.
-		Start: func(context.Context) error {
-			beholder.SetClient(client)
-			beholder.SetGlobalOtelProviders()
-			return nil
-		},
-	}.NewServiceEngine(lggr)
+	svc, eng := services.NewEngine("Telemetry", lggr)
+	t := &Telemetry{Service: svc, client: client}
+	eng.AddSubServices(client)
+	// Sub-services start first, so the client is running by the time it's installed.
+	eng.OnStart(func(context.Context) error {
+		beholder.SetClient(client)
+		beholder.SetGlobalOtelProviders()
+		return nil
+	})
 	return t
 }
 

@@ -48,7 +48,7 @@ func (s *ArtifactsTestSuite) TestArtifacts() {
 	// Compare the keccak256 hash of the binary data against a value produced by
 	// the pinned Go toolchain (see GetBuildCmd in utils.go). Because Compile sets
 	// GOTOOLCHAIN from the nearest go.mod, this hash is stable across machines.
-	expKeccak256Hash, err := hex.DecodeString("65a873a1bdadc0421e8beddedd31a895328bd64727ef62fb91009334153e13a6")
+	expKeccak256Hash, err := hex.DecodeString("d1495450b54f8f90e17b872f1238f80262e9d0ec21fbb93854b84189d55362cd")
 	s.NoError(err, "failed to decode expected keccak256 hash")
 	keccak256FromSha3Lib := sha3.NewLegacyKeccak256()
 	keccak256FromSha3Lib.Write(b64EncodedBinaryData)
@@ -59,15 +59,15 @@ func (s *ArtifactsTestSuite) TestArtifacts() {
 	s.NoError(err, "failed to prepare artifacts")
 
 	base64EncodedBinaryData := artifacts.GetBinaryData()
-	s.Len(base64EncodedBinaryData, 645440, "got %d", len(base64EncodedBinaryData))
-	s.Equal("m0qFHEtQdh+IBACAYHUCAGBX/d5DSgSYHgAA9Nr38DZFANMDAEC1nwdAVVVVVVVVVVXVJQkB4ZhtOwAA",
+	s.Len(base64EncodedBinaryData, 644716, "got %d", len(base64EncodedBinaryData))
+	s.Equal("m+qFHNtQuH0gEgACEShwHgAAauvPQ0oEmB4AAPTa9/B2RQDTAwBAtZ8HQFVVVVVVVVVVVVVVtyUCBl6r",
 		string(base64EncodedBinaryData[0:80]))
-	s.Equal("ASO+vr4r+K5/229nE9O/jpDw1ka2Zs5GZqYQkBJ28Et2vtOPtTzM32L6m9HYHQJZwo7ExOY38/KH7zmR",
+	s.Equal("5O3tvXDv+rf9dDQx/WsPjWht9MfM0cjMFApaygZxpc53+rKEh/lbTH8yG7tCoUrZkJn8/sm66uF7iiU=",
 		string(base64EncodedBinaryData[len(base64EncodedBinaryData)-80:]))
 
 	s.Equal("myContract: 0x44DD9D24349965E5e20E3D6118F560BCd64828E9\nchainID: 11155111", string(artifacts.GetConfigData()))
 
-	s.Equal("0050ddbe9e32aae6dc511652bce8c551cf46eb7819f94b906956b02276d47b90", artifacts.GetWorkflowID())
+	s.Equal("000713f2e5f63fb90b1044120f4bfad93b7a94d3b6579d797acdd4335221e8f7", artifacts.GetWorkflowID())
 }
 
 func (s *ArtifactsTestSuite) TestArtifactsSadPaths() {

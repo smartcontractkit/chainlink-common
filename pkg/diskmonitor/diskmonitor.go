@@ -68,23 +68,22 @@ func NewDiskMonitor(lggr logger.Logger, dirPath string, gaugeName string, tickIn
 		return nil, fmt.Errorf("int64 gauge %q: %w", gaugeName, err)
 	}
 
+	svc, eng := services.NewEngine("DiskMonitor", logger.With(
+		lggr,
+		"dirPath", dirPath,
+		"gaugeName", gaugeName,
+	))
 	dm := &DiskMonitor{
+		Service:      svc,
+		eng:          eng,
+		lggr:         eng.SugaredLogger,
 		gauge:        g,
 		tickInterval: tickInterval,
 		sizeOfDir: func() (int64, error) {
 			return totalRegularFileSizeBytes(dirPath)
 		},
 	}
-
-	dm.Service, dm.eng = services.Config{
-		Name:  "DiskMonitor",
-		Start: dm.start,
-	}.NewServiceEngine(logger.With(
-		lggr,
-		"dirPath", dirPath,
-		"gaugeName", gaugeName,
-	))
-	dm.lggr = dm.eng.SugaredLogger
+	eng.OnStart(dm.start)
 
 	for _, opt := range opts {
 		opt(dm)

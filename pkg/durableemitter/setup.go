@@ -70,6 +70,14 @@ type SetupConfig struct {
 	// Auth configures chip ingress credentials. AuthKeySigner may be nil at init
 	// for LOOP plugins; call SetGlobalSigner after the CSA keystore is available.
 	Auth AuthConfig
+	// ResourceAttributes are producer resource attributes (node_id, host.name,
+	// service.name, …) attached once per request as whitelisted
+	// chainlink-resource-* gRPC metadata — the same mechanism the beholder
+	// client uses (chipingress.WithResourceAttributeHeaders). Chip ingress
+	// forwards them onto every Kafka record the request produces as
+	// resource_<key> headers; keys outside chipingress's closed whitelist are
+	// ignored. Nil or empty disables them.
+	ResourceAttributes map[string]string
 	// RetransmitEnabled controls whether the retransmit and cleanup loops run.
 	// Set to true for the host (chainlink node) process.
 	// Set to false for LOOP plugin processes — the host's retransmit loop picks
@@ -177,6 +185,9 @@ func buildChipOpts(cfg SetupConfig, auth chipingress.HeaderProvider) []chipingre
 	}
 	if auth != nil {
 		opts = append(opts, chipingress.WithTokenAuth(auth))
+	}
+	if len(cfg.ResourceAttributes) > 0 {
+		opts = append(opts, chipingress.WithResourceAttributeHeaders(cfg.ResourceAttributes))
 	}
 	if cfg.TracerProvider != nil {
 		opts = append(opts, chipingress.WithTracerProvider(cfg.TracerProvider))

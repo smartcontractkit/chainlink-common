@@ -12,9 +12,10 @@ import (
 	"github.com/smartcontractkit/chainlink-common/x/config/internal/decode"
 )
 
-// Decode decodes one document into v strictly, as the cli reads a config file, then checks its validate tags. Map keys
-// are parsed as text, so a key type the language can't read itself still works, and two texts for one key are an
-// error. Failures are named by config key. ext is the document's file extension without the dot, or "" if it has none.
+// Decode decodes one document into v strictly, as the cli reads a config file, then checks its validate tags, then
+// calls ValidateConfig on every value in v that implements pkg/config.Validated. Map keys are
+// parsed as text, so a key type the language can't read itself still works, and two texts for one key are an error.
+// Failures are named by config key. ext is the document's file extension without the dot, or "" if it has none.
 //
 // A key the document leaves out leaves v's own value alone, so defaults can stay in code; only pointer sections on the
 // way to a set field are allocated, so an untouched optional *struct stays nil. A map's entries merge by key over the
@@ -74,13 +75,27 @@ func Decode(lang Markup, ext string, data []byte, v any) error {
 
 	err := decode.NewValidator(lang).Struct(rv.Addr().Interface())
 	fieldErrs, ok := errors.AsType[validator.ValidationErrors](err)
-	if !ok {
+	if err != nil && !ok {
 		return err
 	}
 
-	errs := make([]error, len(fieldErrs))
-	for i, fe := range fieldErrs {
-		errs[i] = decode.RuleError(lang, "", rv.Type(), fe)
+	if len(fieldErrs) > 0 {
+		// A tag failure can leave a value ValidateConfig can't read, so the tags are checked first.
+		errs := make([]error, len(fieldErrs))
+		for i, fe := range fieldErrs {
+			errs[i] = decode.RuleError(lang, "", rv.Type(), fe)
+		}
+
+		return errors.Join(errs...)
+	}
+
+	var errs []error
+	for _, ve := range decode.ValidatedErrors(lang, "", rv) {
+		if key := strings.Join(ve.Key, "."); key != "" {
+			errs = append(errs, fmt.Errorf("%s: %w", key, ve.Err))
+		} else {
+			errs = append(errs, ve.Err)
+		}
 	}
 
 	return errors.Join(errs...)

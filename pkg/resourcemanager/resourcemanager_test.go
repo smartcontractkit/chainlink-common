@@ -188,6 +188,30 @@ func TestEmitUsage_Action(t *testing.T) {
 	assert.Equal(t, "usage:req-1", record.GetUtilizations()[0].GetEventId())
 }
 
+func TestEmitState_Action(t *testing.T) {
+	emitter := &fakeEmitter{}
+	rm := NewResourceManager(logger.Test(t), ResourceManagerConfig{
+		MeterRecordsEnabled: true,
+		Emitter:             emitter,
+	})
+
+	rm.EmitState(t.Context(), testIdentity, "wf-state|0|wf-1:1700000000|1700000000|85", UtilizationFields{
+		ResourceType: "operations",
+		ResourceID:   "wf-1",
+		OrgID:        "org-1",
+	})
+
+	require.Len(t, emitter.calls, 1)
+	var record meteringpb.MeterRecord
+	require.NoError(t, proto.Unmarshal(emitter.calls[0].body, &record))
+	assert.Equal(t, meteringpb.MeterAction_METER_ACTION_STATE_UPDATE, record.GetAction())
+	require.Len(t, record.GetUtilizations(), 1)
+	assert.Equal(t, "0", record.GetUtilizations()[0].GetValue())
+	assert.Equal(t, "wf-state|0|wf-1:1700000000|1700000000|85", record.GetUtilizations()[0].GetEventId())
+	assert.Equal(t, "operations", record.GetUtilizations()[0].GetResourceType())
+	assert.Equal(t, "wf-1", record.GetUtilizations()[0].GetResourceId())
+}
+
 func TestEmitUsageValue_Action(t *testing.T) {
 	emitter := &fakeEmitter{}
 	rm := NewResourceManager(logger.Test(t), ResourceManagerConfig{

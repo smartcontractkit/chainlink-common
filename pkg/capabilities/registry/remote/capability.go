@@ -244,6 +244,15 @@ func (t *triggerExecutableServer) RegisterTrigger(request *pb.TriggerRegistratio
 		return server.Send(msg)
 	}
 
+	defer func() {
+		// Installed before the ACK is sent: if the client has already given up, Send fails and the trigger
+		// registered above must still be cleaned up.
+		err = t.impl.UnregisterTrigger(server.Context(), req)
+		if err != nil {
+			t.lggr.Error("error unregistering trigger", "err", err)
+		}
+	}()
+
 	// Send ACK response to client
 	msg := &pb.TriggerResponseMessage{
 		Message: &pb.TriggerResponseMessage_Ack{
@@ -253,14 +262,6 @@ func (t *triggerExecutableServer) RegisterTrigger(request *pb.TriggerRegistratio
 	if err = server.Send(msg); err != nil {
 		return fmt.Errorf("failed sending ACK response for trigger registration %s: %w", request, err)
 	}
-
-	defer func() {
-		// Always attempt to unregister the trigger to ensure any related resources are cleaned up
-		err = t.impl.UnregisterTrigger(server.Context(), req)
-		if err != nil {
-			t.lggr.Error("error unregistering trigger", "err", err)
-		}
-	}()
 
 	for {
 		select {
@@ -340,9 +341,14 @@ func (t *triggerExecutableClient) RegisterTrigger(ctx context.Context, req capab
 
 // registerTrigger returns a cancel func for shutting down the returned channel of trigger responses.
 func (t *triggerExecutableClient) registerTrigger(ctx context.Context, req capabilities.TriggerRegistrationRequest) (<-chan capabilities.TriggerResponse, context.CancelFunc, error) {
-	// ctx will outlive the parent ctx to keep the gRPC client connection stream alive.
+	// The stream must outlive the caller's ctx, so it runs on a detached context. The caller's cancellation is
+	// still honoured until the ack arrives, otherwise a dead plugin would block this call (and any lock held by
+	// the caller) forever.
+	parent := ctx
 	var cancel context.CancelFunc
-	ctx, cancel = context.WithCancel(context.WithoutCancel(ctx))
+	ctx, cancel = context.WithCancel(context.WithoutCancel(parent))
+	stopWatching := context.AfterFunc(parent, cancel)
+	defer stopWatching()
 	responseStream, err := t.grpc.RegisterTrigger(ctx, pb.TriggerRegistrationRequestToProto(req))
 	if err != nil {
 		return nil, cancel, fmt.Errorf("error registering trigger: %w", err)
@@ -357,6 +363,10 @@ func (t *triggerExecutableClient) registerTrigger(ctx context.Context, req capab
 
 	if ackMsg.GetAck() == nil {
 		return nil, cancel, caperrors.DeserializeErrorFromString(ackMsg.GetResponse().GetError())
+	}
+
+	if !stopWatching() {
+		return nil, cancel, fmt.Errorf("trigger registration cancelled before the stream was established: %w", context.Cause(parent))
 	}
 
 	ch, err := forwardTriggerResponsesToChannel(ctx, responseStream.Recv)

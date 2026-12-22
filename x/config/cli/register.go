@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -84,6 +83,11 @@ func isRequired(field reflect.StructField) bool {
 // A nil flag means the type has no text form, so the field is config file only.
 func newFlag(name string, t reflect.Type, def reflect.Value, usage string) (*pflag.Flag, func() reflect.Value) {
 	t = commentparsing.DerefType(t)
+	// A markup may read the type some other way, but a flag's only form is text, which would silently keep its own bytes.
+	if decode.UnparsedBytes(t) {
+		return nil, nil
+	}
+
 	var value pflag.Value
 	var get func() reflect.Value
 	switch {
@@ -171,7 +175,7 @@ const cannotDisplay = "<cannot display>"
 
 // A type's own marshaller, so the default parses back and secrets stay redacted.
 func textOf(v reflect.Value) string {
-	if text, ok := marshalText(v); ok {
+	if text, ok := decode.MarshalText(v); ok {
 		return text
 	}
 
@@ -196,17 +200,4 @@ func textOf(v reflect.Value) string {
 	}
 
 	return cannotDisplay
-}
-
-// Copied somewhere addressable first, so a pointer-receiver MarshalText is reachable.
-func marshalText(v reflect.Value) (string, bool) {
-	p := reflect.New(v.Type())
-	p.Elem().Set(v)
-	m, ok := p.Interface().(encoding.TextMarshaler)
-	if !ok {
-		return "", false
-	}
-
-	text, err := m.MarshalText()
-	return string(text), err == nil
 }

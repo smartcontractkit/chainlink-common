@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// CtxCancel cancels a [context.Context] when StopChan is closed.
-// Returns ctx and cancel unmodified, for convenience.
+// CtxCancel cancels a [context.Context] when s is closed.
+// Returns a race-safe context wrapper alongside cancel.
 func (s StopRChan) CtxCancel(ctx context.Context, cancel context.CancelFunc) (context.Context, context.CancelFunc) {
 	go func() {
 		select {

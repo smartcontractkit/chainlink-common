@@ -12,6 +12,7 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/durableemitter"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	"github.com/smartcontractkit/chainlink-common/pkg/loop/telemetry"
 )
 
 func TestServer_MeteringConfig(t *testing.T) {
@@ -62,4 +63,15 @@ func TestServer_startTelemetryRegistersOtelErrorHandler(t *testing.T) {
 	require.Len(t, entries, 1)
 	assert.Equal(t, zapcore.ErrorLevel, entries[0].Level)
 	assert.Equal(t, "failed to upload metrics: exporter export timeout", entries[0].ContextMap()["err"])
+}
+
+func TestServer_BeholderClient(t *testing.T) {
+	// Without a telemetry endpoint the server has no client; BeholderClient must
+	// still hand out a usable no-op client rather than nil.
+	tel, err := telemetry.NewTelemetry(logger.Test(t), telemetry.TelemetryConfig{}, "test", nil)
+	require.NoError(t, err)
+	require.Nil(t, tel.Client())
+
+	s := &Server{telemetry: tel}
+	assert.NotNil(t, s.BeholderClient())
 }

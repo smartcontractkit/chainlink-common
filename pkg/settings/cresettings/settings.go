@@ -102,6 +102,10 @@ var Default = Schema{
 	GatewayHTTPActionMtlsConcurrencyLimit:            Int(50),
 	GatewayHTTPActionOutboundConcurrencyLimit:        Int(875),
 	GatewayHTTPActionOutboundPerNodeConcurrencyLimit: Int(175),
+	GatewayHTTPActionResponseSizeLimit:               Size(5 * config.MByte),
+	GatewayHTTPActionCacheSizeLimit:                  Size(256 * config.MByte),
+	GatewayHTTPActionCacheEntrySizeLimit:             Size(7 * config.MByte),
+	GatewayHTTPActionCacheEntryLimit:                 Int(100_000),
 	DispatcherGlobalRate:                             Rate(rate.Limit(5000), 5000),
 	DispatcherPerSenderRate:                          Rate(rate.Limit(500), 1000),
 	CentralTriggerEventQueueLimit:                    Int(1000),
@@ -252,6 +256,8 @@ var Default = Schema{
 		CapabilityConcurrencyLimit:     Int(30), // we should rely on per-capability execution limits instead of concurrency limit
 		CapabilityCallTimeout:          Duration(3 * time.Minute),
 		SecretsConcurrencyLimit:        Int(5),
+		CapabilityAwaitBatchLimit:      Int(100),
+		SecretsAwaitBatchLimit:         Int(10), // each awaited GetSecretsRequest is already a batch request
 		ExecutionConcurrencyLimit:      Int(5),
 		ExecutionTimeout:               Duration(5 * time.Minute),
 		ExecutionResponseLimit:         Size(100 * config.KByte),
@@ -474,6 +480,22 @@ type Schema struct {
 	// GatewayHTTPActionOutboundConcurrencyLimit, against GatewayHTTPPerNodeRate's ceiling
 	// (100rps burst): 100 * 1.75 ~= 175.
 	GatewayHTTPActionOutboundPerNodeConcurrencyLimit Setting[int] `unit:"{request}"`
+	// GatewayHTTPActionResponseSizeLimit caps the response body the gateway reads for a single
+	// outbound HTTP action, whatever maxBytes the node asks for. Nodes are not trusted to enforce
+	// PerWorkflow.HTTPAction.ResponseSizeLimit, so this must be at least the largest value of that
+	// limit granted to any workflow; a larger response fails to read.
+	GatewayHTTPActionResponseSizeLimit Setting[config.Size]
+	// GatewayHTTPActionCacheSizeLimit caps the estimated memory held by the gateway's HTTP action
+	// response cache. Storing a response that would exceed it evicts the oldest cached responses.
+	GatewayHTTPActionCacheSizeLimit Setting[config.Size]
+	// GatewayHTTPActionCacheEntrySizeLimit is the largest single response, as estimated in memory,
+	// that the gateway's HTTP action response cache stores; larger responses are returned to the node
+	// but not cached. Sized as GatewayHTTPActionResponseSizeLimit plus the gateway HTTP client's 1mb
+	// response header limit twice, since a cached response holds its headers in two forms.
+	GatewayHTTPActionCacheEntrySizeLimit Setting[config.Size]
+	// GatewayHTTPActionCacheEntryLimit caps the number of responses in the gateway's HTTP action
+	// response cache. Storing a response beyond it evicts the oldest cached response.
+	GatewayHTTPActionCacheEntryLimit Setting[int] `unit:"{entry}"`
 	// DispatcherGlobalRate bounds inbound P2P message rate across all senders.
 	DispatcherGlobalRate Setting[config.Rate]
 	// DispatcherPerSenderRate bounds inbound P2P message rate per sender.
@@ -585,6 +607,12 @@ type Workflows struct {
 	CapabilityCallTimeout      Setting[time.Duration]
 
 	SecretsConcurrencyLimit Setting[int] `unit:"{secret}"`
+
+	// CapabilityAwaitBatchLimit and SecretsAwaitBatchLimit bound the number of IDs in a single
+	// await_capabilities / await_secrets host call, so that a guest can't make the host allocate
+	// memory proportional to an arbitrarily large request.
+	CapabilityAwaitBatchLimit Setting[int] `unit:"{capability}"`
+	SecretsAwaitBatchLimit    Setting[int] `unit:"{secret}"`
 
 	ExecutionConcurrencyLimit Setting[int] `unit:"{workflow}"`
 	ExecutionTimeout          Setting[time.Duration]

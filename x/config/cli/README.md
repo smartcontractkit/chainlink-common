@@ -38,6 +38,16 @@ source's replaces an earlier one's. With the TOML markup from the example above:
 app --config base.toml --config prod.toml
 ```
 
+## Sources
+
+After a command decodes, `Binder.Sources` reports which source set each value. Keys are config keys with map entries
+expanded, such as `chains.mainnet.rpc`; a key left at its struct's own value is absent. Only the winning source is
+reported, and values are never included, so the result is safe to log.
+
+```go
+b.Sources(root)["database.url"] // cli.Source{Kind: cli.SourceFlag, Name: "--database.url"}
+```
+
 ## Subcommands
 
 A command runs with its own structs and every ancestor's. So subcommands can share the root's
@@ -143,6 +153,11 @@ command line is parsed. An env var is parsed exactly as its flag is. A config fi
 the markup's to decode. With the TOML markup in the example above, for instance, `Port = "8080"`
 does not fill an `int`, `300` does not fit an `int8`, and neither a `time.Duration` nor a `[]byte`
 takes a string.
+
+Only `[]byte` itself takes raw text: a flag or env var would otherwise silently keep the text's
+own bytes. A named byte-slice type without `UnmarshalText` therefore gets no flag. Whether its
+config-file form exists is the markup's to say — under YAML it reads `[171, 205]`, under TOML a
+string is refused.
 
 ## Where to look
 

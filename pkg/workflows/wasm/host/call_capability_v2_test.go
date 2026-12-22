@@ -3,15 +3,17 @@ package host
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 
-	"github.com/bytecodealliance/wasmtime-go/v50"
+	"github.com/bytecodealliance/wasmtime-go/v51"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/cresettings"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
@@ -366,6 +368,54 @@ func TestCallCapability_V2_ProtoUnmarshalErrorWritesToResponseBuffer(t *testing.
 		"V2 should NOT write to request buffer")
 
 	// Verify error was logged.
+	require.Len(t, logs.AllUntimed(), 1)
+	assert.Equal(t, zapcore.ErrorLevel, logs.AllUntimed()[0].Level)
+}
+
+// TestCallCapability_V2_OversizedIDRejected verifies that a CapabilityRequest
+// whose Id exceeds capabilities.MaxIDLength is rejected synchronously with an
+// error written to the response buffer, and never reaches callCapAsync.
+func TestCallCapability_V2_OversizedIDRejected(t *testing.T) {
+	lggr, logs := logger.TestObserved(t, zapcore.ErrorLevel)
+	mockExecHelper := mocks.NewMockExecutionHelper(t)
+	// callCapAsync must never be reached: no EXPECT, so any call fails the auto-assert.
+
+	exec := &execution[*sdkpb.ExecutionResult]{
+		module:              &module{metrics: &fakeModuleMetrics{}},
+		capabilityResponses: map[int32]<-chan *sdkpb.CapabilityResponse{},
+		usedCallbackIDs:     map[string]bool{},
+		pendingCallsLimiter: limits.GlobalResourcePoolLimiter(cresettings.Default.PerWorkflow.CapabilityConcurrencyLimit.DefaultValue),
+		ctx:                 t.Context(),
+		executor:            mockExecHelper,
+	}
+
+	store, inst, mem := instantiateCallCapModule(t, watCallCapV2Test, exec, lggr)
+
+	req := &sdkpb.CapabilityRequest{
+		Id:         strings.Repeat("a", capabilities.MaxIDLength+1),
+		CallbackId: 1,
+	}
+	reqBytes, err := proto.Marshal(req)
+	require.NoError(t, err)
+
+	reqOffset := int32(0)
+	memWrite(t, mem, store, reqOffset, reqBytes)
+
+	respOffset := int32(256)
+	respSize := int32(256)
+
+	callCap := inst.GetExport(store, "call_cap").Func()
+	result, err := callCap.Call(store, reqOffset, int32(len(reqBytes)), respOffset, respSize)
+	require.NoError(t, err)
+
+	resultI64 := result.(int64)
+	assert.Negative(t, resultI64, "V2 should return negative on oversized id")
+
+	bytesWritten := int(-resultI64)
+	respData := memRead(t, mem, store, respOffset, int32(bytesWritten))
+	assert.Contains(t, string(respData), "exceeds the maximum",
+		"V2 should write the id length error to the response buffer")
+
 	require.Len(t, logs.AllUntimed(), 1)
 	assert.Equal(t, zapcore.ErrorLevel, logs.AllUntimed()[0].Level)
 }

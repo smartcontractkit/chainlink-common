@@ -186,6 +186,24 @@ func TestParseID(t *testing.T) {
 	}
 }
 
+func TestParseID_RejectsOverMaxIDLength(t *testing.T) {
+	for _, id := range []string{
+		strings.Repeat(":", MaxIDLength+1),
+		strings.Repeat("a", MaxIDLength+1),
+	} {
+		name, labels, version := ParseID(id)
+		assert.Empty(t, name)
+		assert.NotNil(t, labels)
+		assert.Empty(t, maps.Collect(labels))
+		assert.Empty(t, version)
+	}
+
+	name, labels, version := ParseID(strings.Repeat("a", MaxIDLength))
+	assert.Equal(t, strings.Repeat("a", MaxIDLength), name)
+	assert.NotNil(t, labels)
+	assert.Empty(t, version)
+}
+
 func TestChainSelectorLabel(t *testing.T) {
 	for _, tc := range []struct {
 		id     string

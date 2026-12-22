@@ -27,5 +27,5 @@ func (c *Client) Get(ctx context.Context, owner string) (string, error) {
 }
 
 func NewClient(lggr logger.Logger, cc grpc.ClientConnInterface) *Client {
-	return &Client{Service: services.Config{Name: "OrgResolverClient"}.NewService(lggr), grpc: pb.NewOrgResolverClient(cc)}
+	return &Client{Service: services.New("OrgResolverClient", lggr), grpc: pb.NewOrgResolverClient(cc)}
 }

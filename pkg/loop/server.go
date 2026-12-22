@@ -156,7 +156,7 @@ func (s *Server) start(opts ...ServerOpt) error {
 
 	var healthCfg services.HealthCheckerConfig
 	healthCfg = promhealth.ConfigureHooks(healthCfg)
-	if bc := beholder.GetClient(); bc != nil {
+	if bc := s.telemetry.Client(); bc != nil {
 		var err error
 		healthCfg, err = otelhealth.ConfigureHooks(healthCfg, bc.Meter)
 		if err != nil {
@@ -194,7 +194,7 @@ func (s *Server) start(opts ...ServerOpt) error {
 	s.LimitsFactory.Logger = s.Logger.Named("LimitsFactory")
 	var meter otelmetric.Meter
 	var tracerProvider oteltrace.TracerProvider
-	if bc := beholder.GetClient(); bc != nil {
+	if bc := s.telemetry.Client(); bc != nil {
 		meter = bc.Meter
 		tracerProvider = bc.TracerProvider
 		s.LimitsFactory.Meter = bc.Meter
@@ -218,10 +218,15 @@ func (s *Server) start(opts ...ServerOpt) error {
 				AuthHeadersTTL:   s.EnvConfig.TelemetryAuthHeadersTTL,
 				AuthPublicKeyHex: s.EnvConfig.TelemetryAuthPubKeyHex,
 			},
-			RetransmitEnabled: false, // LOOP plugins do not run the retransmit loop; the host process handles it.
-			EmitterConfig:     &emitterCfg,
-			Meter:             meter,
-			TracerProvider:    tracerProvider,
+			// Same attribute source the beholder client uses: the host's
+			// [Telemetry.ResourceAttributes], delivered via env. The whitelisted
+			// subset travels as chainlink-resource-* gRPC metadata and chip ingress
+			// stamps it onto every produced record as resource_<key> Kafka headers.
+			ResourceAttributes: s.EnvConfig.TelemetryAttributes,
+			RetransmitEnabled:  false, // LOOP plugins do not run the retransmit loop; the host process handles it.
+			EmitterConfig:      &emitterCfg,
+			Meter:              meter,
+			TracerProvider:     tracerProvider,
 		}
 		store := durableemitter.NewPgDurableEventStore(s.DataSource)
 		var err error
@@ -235,6 +240,17 @@ func (s *Server) start(opts ...ServerOpt) error {
 	}
 
 	return nil
+}
+
+// BeholderClient returns the server's Beholder client, or a no-op client when
+// telemetry is not configured.
+func (s *Server) BeholderClient() *beholder.Client {
+	if s.telemetry != nil {
+		if bc := s.telemetry.Client(); bc != nil {
+			return bc
+		}
+	}
+	return beholder.NewNoopClient()
 }
 
 // MeteringConfig returns the resourcemanager.Config for this server's EnvConfig,

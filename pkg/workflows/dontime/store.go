@@ -59,6 +59,7 @@ func (s *Store) RequestDonTime(executionID string, seqNum int) <-chan Response {
 			WorkflowExecutionID: executionID,
 			SeqNum:              seqNum,
 			Timestamp:           *dontime,
+			Cached:              true,
 			Err:                 nil,
 		}
 		close(ch)

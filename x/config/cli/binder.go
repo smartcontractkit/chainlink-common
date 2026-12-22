@@ -34,6 +34,7 @@ type Binder struct {
 	entryFlags      map[*pflag.Flag]entryFlag
 	addingEntryFlag bool
 	normalizing     map[*cobra.Command]bool
+	sources         map[*cobra.Command]*sourceSet
 }
 
 // New requires opts.Markup.
@@ -54,13 +55,15 @@ func New(opts Options) (*Binder, error) {
 		entryTemplates: map[*pflag.Flag]*entryLeaf{},
 		entryFlags:     map[*pflag.Flag]entryFlag{},
 		normalizing:    map[*cobra.Command]bool{},
+		sources:        map[*cobra.Command]*sourceSet{},
 	}
 	cobra.OnInitialize(b.wire)
 	return b, nil
 }
 
 // Register attaches target to cmd. Before cmd or a subcommand runs, target is filled from flags, env vars, config
-// files, and any [Profile], then its `validate` tags are checked.
+// files, and any [Profile], then its `validate` tags are checked, then ValidateConfig is called on every value in
+// target that implements pkg/config.Validated.
 //
 // Scalars, durations, []byte, [encoding.TextUnmarshaler] types, and lists and maps of those get a persistent flag and
 // env vars; other fields are config file only. A list of pointers or interfaces, a map of them, and a map whose keys
@@ -241,6 +244,22 @@ func entryEnvVarsClash(entries []targetEntry) error {
 	return nil
 }
 
+// Namespaces lists, sorted and once each, the non-empty namespaces structs were registered under with
+// [Binder.RegisterInNamespace]. Those from [Binder.Register] are not named and are left out.
+func (b *Binder) Namespaces() []string {
+	var names []string
+	for _, entries := range b.entries {
+		for _, e := range entries {
+			if ns := e.namespace(); ns != "" {
+				names = append(names, ns)
+			}
+		}
+	}
+
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
 // Undocumented lists, sorted, the keys of flags without help text, usually because their struct's package has no
 // generated DocComments. This can be used in a test, for example, as require.Empty(t, b.Undocumented()).
 func (b *Binder) Undocumented() []string {
@@ -295,6 +314,9 @@ func (b *Binder) decode(c *cobra.Command) error {
 		return nil
 	}
 
+	// A failed decode must not leave the previous execute's sources behind.
+	b.sources[c] = newSourceSet()
+
 	// The whole tree, not just c's path: Register can't see commands attached after it, and a clash should fail every
 	// command, not only the ones it affects.
 	for cmd := range b.entries {
@@ -319,7 +341,8 @@ func (b *Binder) decode(c *cobra.Command) error {
 		return fmt.Errorf("%s: %w", c.Name(), err)
 	}
 
-	if cc.fileValues, err = b.loadConfigFiles(c, cc.keys); err != nil {
+	cc.sources = b.sources[c]
+	if cc.fileValues, err = b.loadConfigFiles(c, cc); err != nil {
 		return err
 	}
 
@@ -352,23 +375,33 @@ func IsBuiltinCommand(cmd *cobra.Command) bool {
 }
 
 // The markup decodes strictly, so a key the command's structs don't hold is an error.
-func (b *Binder) loadConfigFiles(cmd *cobra.Command, keys *decode.KeyNode) (reflect.Value, error) {
+func (b *Binder) loadConfigFiles(cmd *cobra.Command, cc commandConfig) (reflect.Value, error) {
 	lang := b.opts.Markup
-	fileValuesType := keys.FileValuesType(lang)
+	fileValuesType := cc.keys.FileValuesType(lang)
 	merged := reflect.New(fileValuesType).Elem()
-	layer := func(ext string, data []byte, name string) error {
+	layer := func(ext string, data []byte, errName, sourceName string, kind SourceKind) error {
 		v := reflect.New(fileValuesType)
 		if err := lang.Unmarshal(ext, data, v.Interface()); err != nil {
-			return fmt.Errorf("invalid %s: %w", name, err)
+			return fmt.Errorf("invalid %s: %w", errName, err)
 		}
 
-		keys.Overlay(merged, v.Elem(), lang)
+		cc.keys.Overlay(merged, v.Elem(), lang)
+		var doc map[string]any
+		if err := lang.Unmarshal(ext, data, &doc); err != nil {
+			return fmt.Errorf("invalid %s: %w", errName, err)
+		}
+
+		s := &documentSources{lang: lang, source: Source{Kind: kind, Name: sourceName}, out: cc.sources}
+		for _, e := range cc.entries {
+			e.addDocumentSources(s, doc)
+		}
+
 		return nil
 	}
 
 	if len(b.opts.BaseConfig) > 0 {
 		ext := strings.TrimPrefix(b.opts.BaseConfigExtension, ".")
-		if err := layer(ext, b.opts.BaseConfig, "Options.BaseConfig"); err != nil {
+		if err := layer(ext, b.opts.BaseConfig, "Options.BaseConfig", "Options.BaseConfig", SourceBaseConfig); err != nil {
 			return reflect.Value{}, err
 		}
 	}
@@ -408,7 +441,7 @@ func (b *Binder) loadConfigFiles(cmd *cobra.Command, keys *decode.KeyNode) (refl
 		}
 
 		ext := strings.TrimPrefix(filepath.Ext(path), ".")
-		if err = layer(ext, data, fmt.Sprintf("config file %q", path)); err != nil {
+		if err = layer(ext, data, fmt.Sprintf("config file %q", path), path, SourceFile); err != nil {
 			return reflect.Value{}, err
 		}
 	}
@@ -424,4 +457,6 @@ type commandConfig struct {
 	// fieldEnvVars maps each field's env vars to its key.
 	fieldEnvVars map[string]string
 	entryEnvVars []entryEnvVar
+	// sources records each value's winning source.
+	sources *sourceSet
 }

@@ -17,7 +17,8 @@ import (
 var durationType = reflect.TypeFor[time.Duration]()
 
 func bindLeafFlag(entry targetEntry, m fieldMeta, doc string) (leafKey, error) {
-	fileType, err := decode.FileValueType(commentparsing.DerefType(m.field.Type), entry.binder().opts.Markup)
+	zero := decode.FieldZeroIsUnset(m.field, entry.binder().opts.ZeroIsUnset)
+	fileType, err := decode.FileValueType(commentparsing.DerefType(m.field.Type), entry.binder().opts.Markup, zero)
 	if err != nil {
 		return leafKey{}, fmt.Errorf("%s: %s: %w", m.owner, m.field.Name, err)
 	}
@@ -32,6 +33,7 @@ func bindLeafFlag(entry targetEntry, m fieldMeta, doc string) (leafKey, error) {
 		fileType: fileType,
 		field:    m.field,
 		required: isRequired(m.field),
+		zero:     zero,
 	}
 	// pflag panics on a redefinition.
 	if flags.Lookup(leaf.flagName) != nil {
@@ -48,7 +50,7 @@ func bindLeafFlag(entry targetEntry, m fieldMeta, doc string) (leafKey, error) {
 		usage = strings.TrimSpace(usage + " [env " + strings.Join(envs, ", ") + "]")
 	}
 
-	f, get := newFlag(leaf.flagName, m.field.Type, m.elem, usage)
+	f, get := newFlag(leaf.flagName, m.field.Type, m.elem, usage, zero)
 	if f != nil {
 		flags.AddFlag(f)
 		leaf.flag, leaf.value = f, get
@@ -80,8 +82,9 @@ func isRequired(field reflect.StructField) bool {
 	return false
 }
 
-// A nil flag means the type has no text form, so the field is config file only.
-func newFlag(name string, t reflect.Type, def reflect.Value, usage string) (*pflag.Flag, func() reflect.Value) {
+// A nil flag means the type has no text form, so the field is config file only. zeroIsUnset leaves an empty text
+// unset, before the type's own UnmarshalText, which pkg/config.Duration fails on.
+func newFlag(name string, t reflect.Type, def reflect.Value, usage string, zeroIsUnset bool) (*pflag.Flag, func() reflect.Value) {
 	t = commentparsing.DerefType(t)
 	// A markup may read the type some other way, but a flag's only form is text, which would silently keep its own bytes.
 	if decode.UnparsedBytes(t) {
@@ -92,7 +95,7 @@ func newFlag(name string, t reflect.Type, def reflect.Value, usage string) (*pfl
 	var get func() reflect.Value
 	switch {
 	case canText(t):
-		v := &textValue{value: reflect.New(t).Elem()}
+		v := &textValue{value: reflect.New(t).Elem(), zeroIsUnset: zeroIsUnset}
 		if def.IsValid() && def.Type() == t {
 			v.value.Set(def)
 		}
@@ -103,7 +106,7 @@ func newFlag(name string, t reflect.Type, def reflect.Value, usage string) (*pfl
 		l := &textListValue{list: def}
 		value, get = l, func() reflect.Value { return l.list }
 	case t.Kind() == reflect.Map && t.Elem().Kind() != reflect.Pointer && canText(t.Key()) && canText(t.Elem()):
-		m := &textMapValue{m: reflect.MakeMap(t), def: def, seen: map[any]string{}}
+		m := &textMapValue{m: reflect.MakeMap(t), def: def, seen: map[any]string{}, zeroIsUnset: zeroIsUnset}
 		value, get = m, func() reflect.Value { return m.m }
 	default:
 		return nil, nil
@@ -119,9 +122,18 @@ func newFlag(name string, t reflect.Type, def reflect.Value, usage string) (*pfl
 }
 
 // Parses into the field's own type, so a named type such as type Port int needs no conversion.
-type textValue struct{ value reflect.Value }
+type textValue struct {
+	value reflect.Value
+	// zeroIsUnset leaves an empty text unset, before the type's own UnmarshalText, which pkg/config.Duration fails on.
+	zeroIsUnset bool
+}
 
 func (v *textValue) Set(s string) error {
+	if v.zeroIsUnset && s == "" && decode.UnsetAsText(v.value.Type()) {
+		v.value.SetZero()
+		return nil
+	}
+
 	p := reflect.New(v.value.Type())
 	if err := decode.SetText(p.Elem(), s); err != nil {
 		return err
@@ -156,9 +168,11 @@ func (v *textValue) Type() string {
 	}
 }
 
-// Parsed through a flag, so env vars accept exactly what the flag does.
-func parseText(t reflect.Type, s string) (reflect.Value, error) {
-	f, get := newFlag("value", t, reflect.Zero(commentparsing.DerefType(t)), "")
+// Parsed through a flag, so env vars accept exactly what the flag does. An empty env var counts as unset before this
+// runs, and a file's empty text is dropped when the layers merge; zeroIsUnset matters only for a map's entries, whose
+// empty texts arrive inside a non-empty value.
+func parseText(t reflect.Type, s string, zeroIsUnset bool) (reflect.Value, error) {
+	f, get := newFlag("value", t, reflect.Zero(commentparsing.DerefType(t)), "", zeroIsUnset)
 	if f == nil {
 		return reflect.Value{}, fmt.Errorf("%s has no text form", t)
 	}
@@ -168,6 +182,16 @@ func parseText(t reflect.Type, s string) (reflect.Value, error) {
 	}
 
 	return get(), nil
+}
+
+// parseMapElem parses one map entry's value as its flag would. With zeroIsUnset, an empty text on a text element is the
+// zero, which the merge then drops as any source's zero.
+func parseMapElem(t reflect.Type, s string, zeroIsUnset bool) (reflect.Value, error) {
+	if zeroIsUnset && s == "" && decode.UnsetAsText(t) {
+		return reflect.Zero(t), nil
+	}
+
+	return parseText(t, s, false)
 }
 
 // Shown for a default that can't be written as text. Angle brackets, unlike fmt's {x}, don't look like a value.

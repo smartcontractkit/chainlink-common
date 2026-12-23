@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"maps"
 	"reflect"
 	"slices"
@@ -29,6 +30,9 @@ const (
 	SourceBaseConfig
 	// SourceProfile is a profile, named by its key.
 	SourceProfile
+	// SourceDefault is the registered struct's own value, reported when every source above it set a zero that
+	// [Options].ZeroIsUnset ignored, and named by those sources.
+	SourceDefault
 )
 
 // Source names a source without its value, so it is safe to log.
@@ -42,16 +46,22 @@ type Source struct {
 // with map entries expanded, such as chains.mainnet.rpc. A key left at its struct's own value is absent, and only the
 // source that won is reported. Values are never included, so the result is safe to log.
 //
+// With [Options].ZeroIsUnset, a key every source set to zero is reported with SourceDefault, named by the sources
+// whose zero was ignored; a key a lower source or a profile kept is reported by it, with the ignored sources appended
+// to its name.
+//
 // Sources returns nil before the command's first decode.
 func (b *Binder) Sources(cmd *cobra.Command) map[string]Source {
 	return b.sources[cmd].flatten()
 }
 
 // sourceSet records each value's winning source by path segments, so a map key holding '.' stays one key. It also
-// records the map entries a source replaced whole, since such a replacement drops every value inside the entry.
+// records the map entries a source replaced whole, since such a replacement drops every value inside the entry, and
+// the sources whose zero ZeroIsUnset ignored.
 type sourceSet struct {
 	values   map[string]sourceValue
 	replaced map[string]struct{}
+	ignored  map[string][]ignoredZero
 }
 
 type sourceValue struct {
@@ -59,8 +69,18 @@ type sourceValue struct {
 	source Source
 }
 
+// ignoredZero is a source whose zero ZeroIsUnset left unset at path.
+type ignoredZero struct {
+	path   []string
+	source Source
+}
+
 func newSourceSet() *sourceSet {
-	return &sourceSet{values: map[string]sourceValue{}, replaced: map[string]struct{}{}}
+	return &sourceSet{
+		values:   map[string]sourceValue{},
+		replaced: map[string]struct{}{},
+		ignored:  map[string][]ignoredZero{},
+	}
 }
 
 // pathKey encodes segments losslessly, so a prefix test finds only descendants.
@@ -82,6 +102,11 @@ func (s *sourceSet) record(path []string, source Source) {
 func (s *sourceSet) source(path []string) (Source, bool) {
 	v, ok := s.values[pathKey(path)]
 	return v.source, ok
+}
+
+func (s *sourceSet) ignore(path []string, source Source) {
+	key := pathKey(path)
+	s.ignored[key] = append(s.ignored[key], ignoredZero{path: path, source: source})
 }
 
 func (s *sourceSet) replaceEntry(path []string) {
@@ -111,13 +136,57 @@ func (s *sourceSet) flatten() map[string]Source {
 		return nil
 	}
 
-	out := make(map[string]Source, len(s.values))
-	for _, key := range slices.Sorted(maps.Keys(s.values)) {
-		v := s.values[key]
+	keys := slices.Collect(maps.Keys(s.values))
+	for key := range s.ignored {
+		if _, ok := s.values[key]; !ok {
+			keys = append(keys, key)
+		}
+	}
+
+	out := make(map[string]Source, len(keys))
+	for _, key := range slices.Sorted(slices.Values(keys)) {
+		v, ignored := s.values[key], s.ignored[key]
+		if len(ignored) == 0 {
+			out[strings.Join(v.path, ".")] = v.source
+			continue
+		}
+
+		if v.path == nil {
+			out[strings.Join(ignored[0].path, ".")] = Source{SourceDefault, describeIgnored(ignored)}
+			continue
+		}
+
+		v.source.Name += " (" + describeIgnored(ignored) + ")"
 		out[strings.Join(v.path, ".")] = v.source
 	}
 
 	return out
+}
+
+// describeIgnored names each source whose zero was ignored, kind first as its Name alone can read as the winner's.
+func describeIgnored(ignored []ignoredZero) string {
+	ordered := slices.SortedStableFunc(slices.Values(ignored), func(a, b ignoredZero) int {
+		return cmp.Compare(a.source.Kind, b.source.Kind)
+	})
+
+	names := make([]string, len(ordered))
+	for i, ig := range ordered {
+		name := ig.source.Name
+		switch ig.source.Kind {
+		case SourceFlag:
+			name = "flag " + name
+		case SourceEnv:
+			name = "env " + name
+		case SourceFile:
+			name = "file " + name
+		case SourceBaseConfig:
+			// The Name "Options.BaseConfig" already says what it is.
+		}
+
+		names[i] = name + " set zero, ignored"
+	}
+
+	return strings.Join(names, "; ")
 }
 
 // fieldPath splits a field's key, whose segments never hold a '.'.
@@ -129,6 +198,8 @@ type documentSources struct {
 	lang   markup.Markup
 	source Source
 	out    *sourceSet
+	// zeroIsUnset has a document's zero recorded as ignored, so a lower source's value stays the winner.
+	zeroIsUnset bool
 }
 
 // addDocumentSources records the config keys doc sets in e's struct.
@@ -192,7 +263,9 @@ func (s *documentSources) structValue(t reflect.Type, doc map[string]any, path [
 
 		if s.isLeaf(f.Type, elem, ancestors) {
 			if elem.Kind() == reflect.Map && s.expandsEntries(f.Type, ancestors) {
-				s.mapEntries(f.Type, raw, childPath, ancestors)
+				s.mapEntries(f.Type, raw, childPath, ancestors, decode.FieldZeroIsUnset(f, s.zeroIsUnset))
+			} else if decode.FieldZeroIsUnset(f, s.zeroIsUnset) && decode.UnsetDocumentValue(f.Type, raw) {
+				s.out.ignore(childPath, s.source)
 			} else {
 				s.record(childPath)
 			}
@@ -221,8 +294,11 @@ func (s *documentSources) expandsEntries(t reflect.Type, ancestors []reflect.Typ
 		!decode.HoldsIdentityKind(t.Key()) && !slices.Contains(ancestors, t)
 }
 
-// mapEntries mirrors the entry flags bindEntries adds, expanding each key as the entry's own key.
-func (s *documentSources) mapEntries(t reflect.Type, raw any, path []string, ancestors []reflect.Type) {
+// mapEntries mirrors the entry flags bindEntries adds, expanding each key as the entry's own key. zeroIsUnset is the
+// map field's gate: an entry's zeros merge instead of replacing, so a later document never replaces a whole entry.
+func (s *documentSources) mapEntries(
+	t reflect.Type, raw any, path []string, ancestors []reflect.Type, zeroIsUnset bool,
+) {
 	doc, ok := asDocument(raw)
 	if !ok {
 		return
@@ -237,9 +313,11 @@ func (s *documentSources) mapEntries(t reflect.Type, raw any, path []string, anc
 			continue
 		}
 
-		// A later document replaces the whole entry, not just the keys it holds.
+		// A later document replaces the whole entry, not just the keys it holds; ZeroIsUnset merges it instead.
 		entryPath := append(slices.Clone(path), decode.KeyText(key))
-		s.replaceEntry(entryPath)
+		if !zeroIsUnset {
+			s.replaceEntry(entryPath)
+		}
 
 		elem := commentparsing.DerefType(t.Elem())
 		if elem.Kind() == reflect.Struct && !s.lang.IsLeaf(t.Elem()) && !s.lang.IsLeaf(elem) &&
@@ -254,7 +332,12 @@ func (s *documentSources) mapEntries(t reflect.Type, raw any, path []string, anc
 		}
 
 		if elem.Kind() == reflect.Map && s.expandsEntries(t.Elem(), withMap) {
-			s.mapEntries(t.Elem(), doc[rawKey], entryPath, withMap)
+			s.mapEntries(t.Elem(), doc[rawKey], entryPath, withMap, zeroIsUnset)
+			continue
+		}
+
+		if zeroIsUnset && decode.UnsetDocumentValue(elem, doc[rawKey]) {
+			s.out.ignore(entryPath, s.source)
 			continue
 		}
 

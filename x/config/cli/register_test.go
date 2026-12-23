@@ -8,6 +8,6 @@ import (
 )
 
 func TestParseTextRejectsATypeWithNoTextForm(t *testing.T) {
-	_, err := parseText(reflect.TypeFor[struct{}](), "x")
+	_, err := parseText(reflect.TypeFor[struct{}](), "x", false)
 	require.ErrorContains(t, err, "has no text form")
 }

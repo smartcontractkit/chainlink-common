@@ -159,9 +159,22 @@ own bytes. A named byte-slice type without `UnmarshalText` therefore gets no fla
 config-file form exists is the markup's to say — under YAML it reads `[171, 205]`, under TOML a
 string is refused.
 
+## Zero values
+
+Set `Options.ZeroIsUnset` to treat a zero value from a flag, env var, or config file as unset, so the value beneath it applies: a lower source, then a `Profile`, then the struct's own value. A text is unset when empty — checked before the type's own `UnmarshalText`, so a `pkg/config.Duration` never sees `""` — and any other scalar when it decodes to zero, such as `0` or `"0s"`. A map's entry merges field by field, so an entry's zeros leave the value beneath too. A list replaces whole, so its elements get no zero treatment: an empty text element is an error, as a flag's is. Bools, pointers, maps, slices, and structs are never unset whole.
+
+`Binder.Sources` names every ignored zero:
+
+```go
+b.Sources(root)["chain.id"] // cli.Source{Kind: cli.SourceBaseConfig, Name: "Options.BaseConfig (flag --chain.id set zero, ignored)"}
+```
+
+[`markup.Decode`](../markup) takes the same treatment as an option, `markup.ZeroIsUnset()`, with
+the decoded struct's own value beneath.
+
 ## Where to look
 
-- [`Options`](options.go): env var prefixes, base config, default config path.
+- [`Options`](options.go): env var prefixes, base config, default config path, zero values.
 - [`New` / `Binder.Register`](binder.go): registration, on the root or a subcommand. Flags are
   persistent, so subcommands take them too.
 - [`Profile` / `ProfileWithSelector`](profile.go): build a struct's or a section's defaults with a

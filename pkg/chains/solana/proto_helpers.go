@@ -1619,6 +1619,10 @@ func convertExpressionToProto(expression query.Expression) (*Expression, error) 
 			}
 
 			putPrimitive(pbExpression, ep)
+		case *solprimitives.FilterName:
+			ep.Primitive = &Primitive_FilterName{FilterName: primitive.Name}
+
+			putPrimitive(pbExpression, ep)
 		default:
 			generalPrimitive, err := chaincommonpb.ConvertPrimitiveToProto(primitive, func(value any) (*codecpb.VersionedBytes, error) {
 				return nil, fmt.Errorf("unsupported primitive type: %T", value)
@@ -1751,6 +1755,8 @@ func convertSolPrimitiveFromProto(protoPrimitive *Primitive) (query.Expression, 
 		return solprimitives.NewEventSigFilter(sig), nil
 	case *Primitive_EventBySubkey:
 		return solprimitives.NewEventBySubkeyFilter(primitive.EventBySubkey.SubkeyIndex, ConvertValueCompraratorsFromProto(primitive.EventBySubkey.ValueComparers)), nil
+	case *Primitive_FilterName:
+		return solprimitives.NewFilterNameFilter(primitive.FilterName), nil
 	default:
 		return query.Expression{}, fmt.Errorf("unknown primitive type: %T", primitive)
 	}

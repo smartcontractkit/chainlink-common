@@ -447,6 +447,7 @@ message Primitive {
     bytes address = 2;        // 32-byte program id
     bytes event_sig = 3;      // 8-byte discriminator
     EventBySubkey event_by_subkey = 4; // subkey filter
+    string filter_name = 5;   // log poller filter name; scopes results to that filter's logs
   }
 }
 

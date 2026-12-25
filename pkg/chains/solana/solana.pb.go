@@ -3639,6 +3639,7 @@ type Primitive struct {
 	//	*Primitive_Address
 	//	*Primitive_EventSig
 	//	*Primitive_EventBySubkey
+	//	*Primitive_FilterName
 	Primitive     isPrimitive_Primitive `protobuf_oneof:"primitive"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3717,6 +3718,15 @@ func (x *Primitive) GetEventBySubkey() *EventBySubkey {
 	return nil
 }
 
+func (x *Primitive) GetFilterName() string {
+	if x != nil {
+		if x, ok := x.Primitive.(*Primitive_FilterName); ok {
+			return x.FilterName
+		}
+	}
+	return ""
+}
+
 type isPrimitive_Primitive interface {
 	isPrimitive_Primitive()
 }
@@ -3737,6 +3747,10 @@ type Primitive_EventBySubkey struct {
 	EventBySubkey *EventBySubkey `protobuf:"bytes,4,opt,name=event_by_subkey,json=eventBySubkey,proto3,oneof"` // subkey filter
 }
 
+type Primitive_FilterName struct {
+	FilterName string `protobuf:"bytes,5,opt,name=filter_name,json=filterName,proto3,oneof"` // log poller filter name; scopes results to that filter's logs
+}
+
 func (*Primitive_GeneralPrimitive) isPrimitive_Primitive() {}
 
 func (*Primitive_Address) isPrimitive_Primitive() {}
@@ -3744,6 +3758,8 @@ func (*Primitive_Address) isPrimitive_Primitive() {}
 func (*Primitive_EventSig) isPrimitive_Primitive() {}
 
 func (*Primitive_EventBySubkey) isPrimitive_Primitive() {}
+
+func (*Primitive_FilterName) isPrimitive_Primitive() {}
 
 // Comparator against hashed values.
 type HashedValueComparator struct {
@@ -4781,12 +4797,14 @@ const file_solana_proto_rawDesc = "" +
 	"\x10boolean_operator\x18\x01 \x01(\x0e2\".loop.chain.common.BooleanOperatorR\x0fbooleanOperator\x127\n" +
 	"\n" +
 	"expression\x18\x02 \x03(\v2\x17.loop.solana.ExpressionR\n" +
-	"expression\"\xe6\x01\n" +
+	"expression\"\x89\x02\n" +
 	"\tPrimitive\x12K\n" +
 	"\x11general_primitive\x18\x01 \x01(\v2\x1c.loop.chain.common.PrimitiveH\x00R\x10generalPrimitive\x12\x1a\n" +
 	"\aaddress\x18\x02 \x01(\fH\x00R\aaddress\x12\x1d\n" +
 	"\tevent_sig\x18\x03 \x01(\fH\x00R\beventSig\x12D\n" +
-	"\x0fevent_by_subkey\x18\x04 \x01(\v2\x1a.loop.solana.EventBySubkeyH\x00R\reventBySubkeyB\v\n" +
+	"\x0fevent_by_subkey\x18\x04 \x01(\v2\x1a.loop.solana.EventBySubkeyH\x00R\reventBySubkey\x12!\n" +
+	"\vfilter_name\x18\x05 \x01(\tH\x00R\n" +
+	"filterNameB\v\n" +
 	"\tprimitive\"K\n" +
 	"\x15HashedValueComparator\x12\x16\n" +
 	"\x06values\x18\x01 \x03(\fR\x06values\x12\x1a\n" +
@@ -5120,6 +5138,7 @@ func file_solana_proto_init() {
 		(*Primitive_Address)(nil),
 		(*Primitive_EventSig)(nil),
 		(*Primitive_EventBySubkey)(nil),
+		(*Primitive_FilterName)(nil),
 	}
 	file_solana_proto_msgTypes[60].OneofWrappers = []any{}
 	type x struct{}

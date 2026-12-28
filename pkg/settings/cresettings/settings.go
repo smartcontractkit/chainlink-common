@@ -63,15 +63,16 @@ var Default = Schema{
 	GatewayIncomingPayloadSizeLimit:   Size(1 * config.MByte),
 	GatewayVaultManagementEnabled:     Bool(true),
 	// Deprecated: feature flag has been retired; behavior is now always enabled.
-	VaultJWTAuthEnabled:                         Bool(false),
-	CentralizedWorkflowOwnerVerificationEnabled: Bool(false),
-	RemoteExecutableWorkflowDONBindingEnabled:   Bool(false),
-	CoordinatedEngineEnabled:                    Bool(false), // Deprecated: use PerWorkflow.CoordinatedEngineEnabled.
-	ShardingFailoverEnabled:                     Bool(false),
-	TimeoutBasedFailover:                        Bool(false),
-	TimeoutBasedFailoverWindow:                  Duration(5 * time.Minute),
-	ShardOwnershipCheckTimeout:                  Duration(15 * time.Second),
-	TenantID:                                    Uint64(0),
+	VaultJWTAuthEnabled:                                       Bool(false),
+	CentralizedWorkflowOwnerVerificationEnabled:               Bool(false),
+	RemoteExecutableWorkflowDONBindingEnabled:                 Bool(false),
+	RemoteExecutableWriteReportRejectInvalidSignaturesEnabled: Bool(false),
+	CoordinatedEngineEnabled:                                  Bool(false), // Deprecated: use PerWorkflow.CoordinatedEngineEnabled.
+	ShardingFailoverEnabled:                                   Bool(false),
+	TimeoutBasedFailover:                                      Bool(false),
+	TimeoutBasedFailoverWindow:                                Duration(5 * time.Minute),
+	ShardOwnershipCheckTimeout:                                Duration(15 * time.Second),
+	TenantID:                                                  Uint64(0),
 	// Deprecated: retained for backwards compatibility; workflow owner identifies secret ownership.
 	VaultOrgIdAsSecretOwnerEnabled:  Bool(false),
 	PropagateOrgIDInRequestMetadata: Bool(false),
@@ -401,6 +402,11 @@ type Schema struct {
 	// (msg.CallerDonId). Binds caller-supplied WorkflowDonID to the authenticated
 	// sender DON so it cannot be spoofed by a colluding calling DON.
 	RemoteExecutableWorkflowDONBindingEnabled Setting[bool] `featureflag:"true"`
+	// RemoteExecutableWriteReportRejectInvalidSignaturesEnabled, when true, makes the
+	// remote executable capability server reject a WriteReport request as a user error
+	// when its report signatures can be verified against the calling DON's signers but
+	// fewer than F+1 are valid, instead of executing it with the latest request's payload.
+	RemoteExecutableWriteReportRejectInvalidSignaturesEnabled Setting[bool] `featureflag:"true"`
 	// CoordinatedEngineEnabled selects the coordinated engine over the legacy
 	// trigger-owning Engine for newly created workflows, on every workflow of the node.
 	//

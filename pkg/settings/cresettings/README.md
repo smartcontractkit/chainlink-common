@@ -68,6 +68,7 @@ flowchart
 
     subgraph executableServer[remote executable capability server.OnMessage]
         RemoteExecutableWorkflowDONBindingEnabled[/RemoteExecutableWorkflowDONBindingEnabled\]:::gate
+        RemoteExecutableWriteReportRejectInvalidSignaturesEnabled[/RemoteExecutableWriteReportRejectInvalidSignaturesEnabled\]:::gate
     end
 
     subgraph HandleNodeMessage[gatewayHandler.HandleNodeMessage]

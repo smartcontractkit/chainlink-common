@@ -1,7 +1,10 @@
 package host
 
 import (
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -47,7 +50,7 @@ func newSpinner(t *testing.T, e *Engine) (*wasmtime.Store, *wasmtime.Func) {
 }
 
 func TestEngine_StartInterruptsRunningCode(t *testing.T) {
-	e := newEngine(logger.Test(t))
+	e := newEngine(logger.Test(t), "")
 	// Registered before anything built from the engine, so it is torn down last.
 	t.Cleanup(e.Close)
 	e.engineTickInterval = time.Millisecond
@@ -60,7 +63,7 @@ func TestEngine_StartInterruptsRunningCode(t *testing.T) {
 }
 
 func TestEngine_EpochOnlyAdvancesWhileStarted(t *testing.T) {
-	e := newEngine(logger.Test(t))
+	e := newEngine(logger.Test(t), "")
 	t.Cleanup(e.Close)
 
 	store, spin := newSpinner(t, e)
@@ -77,7 +80,7 @@ func TestEngine_EpochOnlyAdvancesWhileStarted(t *testing.T) {
 }
 
 func TestEngine_CloseStopsTicker(t *testing.T) {
-	e := newEngine(logger.Test(t))
+	e := newEngine(logger.Test(t), "")
 	e.engineTickInterval = time.Millisecond
 	e.Start()
 
@@ -89,4 +92,20 @@ func TestEngine_CloseStopsTicker(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 
 	require.Panics(t, func() { e.IncrementEpoch() }, "engine should be deallocated")
+}
+
+func TestGetEngine_UsesCacheConfigPath(t *testing.T) {
+	cacheDir := filepath.Join(t.TempDir(), "wasmtime")
+	configPath := filepath.Join(t.TempDir(), "wasmtime.toml")
+	require.NoError(t, os.WriteFile(configPath, fmt.Appendf(nil, "[cache]\ndirectory = %q\n", cacheDir), 0o600))
+
+	CloseEngine()
+	SetCacheConfigPath(configPath)
+	t.Cleanup(func() {
+		CloseEngine()
+		SetCacheConfigPath("")
+	})
+
+	GetEngine(logger.Test(t))
+	require.DirExists(t, cacheDir)
 }

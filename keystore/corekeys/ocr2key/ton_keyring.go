@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/hdevalence/ed25519consensus"
 	"github.com/xssnick/tonutils-go/tvm/cell"
 
 	"github.com/smartcontractkit/libocr/offchainreporting2/types"
@@ -97,7 +96,8 @@ func (tkr *tonKeyring) VerifyBlob(pubkey ocrtypes.OnchainPublicKey, b, sig []byt
 	if !bytes.Equal(pubkey, sig[:ed25519.PublicKeySize]) {
 		return false
 	}
-	return ed25519consensus.Verify(ed25519.PublicKey(pubkey), b, sig[ed25519.PublicKeySize:])
+	// TVM's CHKSIGNU uses cofactorless (RFC 8032) verification
+	return ed25519VerifyStrict(ed25519.PublicKey(pubkey), b, sig[ed25519.PublicKeySize:])
 }
 
 func (tkr *tonKeyring) MaxSignatureLength() int {

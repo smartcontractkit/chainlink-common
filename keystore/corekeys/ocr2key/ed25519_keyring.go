@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/hdevalence/ed25519consensus"
 	"golang.org/x/crypto/blake2b"
 
 	"github.com/smartcontractkit/libocr/offchainreporting2/types"
@@ -111,7 +110,7 @@ func (akr *ed25519Keyring) VerifyBlob(pubkey ocrtypes.OnchainPublicKey, b, sig [
 	if !bytes.Equal(pubkey, sig[:ed25519.PublicKeySize]) {
 		return false
 	}
-	return ed25519consensus.Verify(ed25519.PublicKey(pubkey), b, sig[ed25519.PublicKeySize:])
+	return ed25519VerifyStrict(ed25519.PublicKey(pubkey), b, sig[ed25519.PublicKeySize:])
 }
 
 func (akr *ed25519Keyring) MaxSignatureLength() int {

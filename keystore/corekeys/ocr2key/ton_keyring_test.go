@@ -93,3 +93,13 @@ func TestTONKeyring_Marshalling(t *testing.T) {
 	// Invalid seed size should error
 	require.Error(t, kr2.Unmarshal([]byte{0x01}))
 }
+
+func TestTONKeyring_VerifyStrict(t *testing.T) {
+	kr, err := newTONKeyring(cryptorand.Reader)
+	require.NoError(t, err)
+	ctx := ocrtypes.ReportContext{}
+	report := ocrtypes.Report("report")
+
+	sig := torsionTweakedSignature(t, kr.privKey(), kr.reportToSigData(ctx, report))
+	require.False(t, kr.Verify(kr.PublicKey(), ctx, report, sig))
+}

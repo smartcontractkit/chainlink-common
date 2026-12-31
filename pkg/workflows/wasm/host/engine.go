@@ -17,10 +17,10 @@ type Engine struct {
 	engineTickInterval time.Duration
 }
 
-func newEngine(lggr logger.Logger) *Engine {
+func newEngine(lggr logger.Logger, cacheConfigPath string) *Engine {
 	cfg := wasmtime.NewConfig()
 	cfg.SetEpochInterruption(true)
-	if err := cfg.CacheConfigLoadDefault(); err != nil {
+	if err := loadCacheConfig(cfg, cacheConfigPath); err != nil {
 		lggr.Warnw("failed to load cache config, continuing without cache", "error", err)
 	}
 	cfg.SetCraneliftOptLevel(wasmtime.OptLevelSpeedAndSize)
@@ -32,6 +32,13 @@ func newEngine(lggr logger.Logger) *Engine {
 		stopCh:             make(chan struct{}),
 		engineTickInterval: engineTickInterval,
 	}
+}
+
+func loadCacheConfig(cfg *wasmtime.Config, path string) error {
+	if path == "" {
+		return cfg.CacheConfigLoadDefault()
+	}
+	return cfg.CacheConfigLoad(path)
 }
 
 func (e *Engine) Start() {
@@ -61,9 +68,18 @@ func (e *Engine) Close() {
 const engineTickInterval = 100 * time.Millisecond
 
 var (
-	globalEngineMu sync.Mutex
-	globalEngine   *Engine
+	globalEngineMu        sync.Mutex
+	globalEngine          *Engine
+	globalCacheConfigPath string
 )
+
+// SetCacheConfigPath makes the global engine load the wasmtime cache config from path instead of
+// the default location. The engine reads it once, so call it before the first module is created.
+func SetCacheConfigPath(path string) {
+	globalEngineMu.Lock()
+	defer globalEngineMu.Unlock()
+	globalCacheConfigPath = path
+}
 
 func GetEngine(lggr logger.Logger) *Engine {
 	globalEngineMu.Lock()
@@ -73,7 +89,7 @@ func GetEngine(lggr logger.Logger) *Engine {
 		return globalEngine
 	}
 
-	e := newEngine(lggr)
+	e := newEngine(lggr, globalCacheConfigPath)
 	globalEngine = e
 	e.Start()
 

@@ -16,7 +16,7 @@ import (
 func TestModuleEpochDeadline(t *testing.T) {
 	// Manual ticks reproduce an interrupt before the wall-clock deadline without
 	// depending on scheduler timing. This test must not run in parallel.
-	engine := newEngine(logger.Test(t))
+	engine := newEngine(logger.Test(t), "")
 	globalEngineMu.Lock()
 	previous := globalEngine
 	globalEngine = engine

@@ -114,6 +114,8 @@ func newBufnetTransport(t *testing.T, bn *bufnet) *ListenerTransport {
 		Lggr:    logger.Test(t),
 		Listen:  bn.listen,
 		Connect: bn.connect,
+		// handlers log to t, so Close has to wait for them
+		ServerFactory: func() *grpc.Server { return grpc.NewServer(grpc.WaitForHandlers(true)) },
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = lt.Close() })
@@ -130,7 +132,7 @@ func newRegistryOverBufnetWith(t *testing.T, wrap func(Transport) Transport) (re
 	lis, err := bn.listen()
 	require.NoError(t, err)
 
-	srv := grpc.NewServer()
+	srv := grpc.NewServer(grpc.WaitForHandlers(true))
 	RegisterCapabilitiesRegistryServer(srv, lggr, local, transport)
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = srv.Serve(lis) })

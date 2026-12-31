@@ -290,16 +290,18 @@ func TestExpressions_Roundtrip_SolanaPrimitives(t *testing.T) {
 		{Value: typesolana.IndexedValue{1, 2, 3}, Operator: 0},
 	})
 
-	expressions := []query.Expression{a, e, evBy}
+	filterName := solprimitives.NewFilterNameFilter("trigger-1-solana-log-trigger")
+
+	expressions := []query.Expression{a, e, evBy, filterName}
 	// to proto
 	pb, err := conv.ConvertExpressionsToProto(expressions)
 	require.NoError(t, err)
-	require.Len(t, pb, 3)
+	require.Len(t, pb, 4)
 
 	// from proto
 	round, err := conv.ConvertExpressionsFromProto(pb)
 	require.NoError(t, err)
-	require.Len(t, round, 3)
+	require.Len(t, round, 4)
 	require.Equal(t, expressions, round)
 }
 

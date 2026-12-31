@@ -10,6 +10,7 @@ type Visitor interface {
 	Address(primitive *Address)
 	EventSig(primitive *EventSig)
 	EventBySubkey(primitive *EventBySubkey)
+	FilterName(primitive *FilterName)
 }
 
 type Address struct {
@@ -68,5 +69,24 @@ func NewEventBySubkeyFilter(subkeyIndex uint64, comparers []IndexedValueComparat
 			SubKeyIndex:    subkeyIndex,
 			ValueComparers: comparers,
 		},
+	}
+}
+
+// FilterName restricts results to logs indexed by the log poller filter registered under Name.
+// Logs are stored once per tracking filter with subkey values parsed by that filter's IDL and subkey paths,
+// so subkey comparisons are only meaningful against the filter that defined those paths.
+type FilterName struct {
+	Name string
+}
+
+func (f *FilterName) Accept(visitor primitives.Visitor) {
+	if v, ok := visitor.(Visitor); ok {
+		v.FilterName(f)
+	}
+}
+
+func NewFilterNameFilter(name string) query.Expression {
+	return query.Expression{
+		Primitive: &FilterName{Name: name},
 	}
 }

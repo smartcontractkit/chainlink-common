@@ -3,10 +3,14 @@ package registry
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 )
+
+// rebindTimeout bounds the whole replay of registrations in Update, so a hung plugin cannot stall it indefinitely.
+var rebindTimeout = 10 * time.Second
 
 // Caches all trigger registrations and replays them when the underlying capability is updated.
 // Owns channels passed to the higher layer (Engine or Don2Don) and goroutines forwarding events
@@ -94,12 +98,14 @@ func (m *triggerRegistrationManager) upsertRegistration(req capabilities.Trigger
 }
 
 func (m *triggerRegistrationManager) rebind(newUnderlying capabilities.TriggerExecutable) {
+	ctx, cancel := context.WithTimeout(context.Background(), rebindTimeout)
+	defer cancel()
 	for _, reg := range m.regs {
 		var in <-chan capabilities.TriggerResponse
 		var err error
 		if newUnderlying != nil {
 			// NOTE: this is tricky - if an existing registration fails on rebind, there is no way to notify the user ...
-			in, err = newUnderlying.RegisterTrigger(context.Background(), reg.request)
+			in, err = newUnderlying.RegisterTrigger(ctx, reg.request)
 		}
 		if err != nil {
 			m.lggr.Errorw("failed to rebind trigger registration", "triggerID", reg.request.TriggerID, "err", err)

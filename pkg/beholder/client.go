@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
@@ -454,13 +455,33 @@ func newOtelResource(cfg Config) (resource *sdkresource.Resource, err error) {
 	return
 }
 
-// RecordConfig records the beholder config as a metric.
+// RecordConfigMetric records the beholder config as a metric.
+//
+// It is meant to be called on a long interval (chainlink core uses one hour;
+// see core/services/beholder/config_recorder.go). The OTel SDK keeps reporting
+// the last recorded gauge value on every collection, so the series stays
+// current without re-recording, and recording more often only adds noise. The
+// call is traced and the exported config is attached to the span, so the values
+// on the metric can be inspected per record without querying it.
 func (c *Client) RecordConfigMetric(ctx context.Context) error {
+	tracer := c.Tracer
+	if tracer == nil {
+		tracer = oteltrace.NewNoopTracerProvider().Tracer(defaultPackageName)
+	}
+	ctx, span := tracer.Start(ctx, "beholder.record_config")
+	defer span.End()
+
 	configGauge, configAttrs, err := createConfigMetric(c.Meter, c.Config)
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		return err
 	}
+	// The span carries the exact attribute set of the gauge, so a config snapshot
+	// reads the same from traces as from the metric.
+	span.SetAttributes(configAttrs...)
 	configGauge.Record(ctx, 1, otelmetric.WithAttributes(configAttrs...))
+	span.SetStatus(codes.Ok, "")
 	return nil
 }
 
@@ -485,6 +506,8 @@ func createConfigMetric(meter otelmetric.Meter, cfg Config) (otelmetric.Int64Gau
 			"log_batch_processor", cfg.LogBatchProcessor),
 		attribute.String(
 			"log_export_interval", cfg.LogExportInterval.String()),
+		attribute.String(
+			"log_export_timeout", cfg.LogExportTimeout.String()),
 		attribute.Int(
 			"log_export_max_batch_size", cfg.LogExportMaxBatchSize),
 		attribute.Int(
@@ -499,6 +522,8 @@ func createConfigMetric(meter otelmetric.Meter, cfg Config) (otelmetric.Int64Gau
 			"emitter_batch_processor", cfg.EmitterBatchProcessor),
 		attribute.String(
 			"emitter_export_interval", cfg.EmitterExportInterval.String()),
+		attribute.String(
+			"emitter_export_timeout", cfg.EmitterExportTimeout.String()),
 		attribute.Int(
 			"emitter_export_max_batch_size", cfg.EmitterExportMaxBatchSize),
 		attribute.Int(
@@ -515,8 +540,36 @@ func createConfigMetric(meter otelmetric.Meter, cfg Config) (otelmetric.Int64Gau
 		// Metrics config
 		attribute.String(
 			"metric_reader_interval", cfg.MetricReaderInterval.String()),
+		attribute.Int(
+			"metric_export_batch_size", cfg.MetricExportBatchSize),
+		attribute.Int(
+			"metric_cardinality_limit", cfg.MetricCardinalityLimit),
 		attribute.String(
 			"metric_compressor", cfg.MetricCompressor),
+
+		// Chip Ingress batch emitter config
+		attribute.Bool(
+			"chip_ingress_batch_emitter_enabled", cfg.ChipIngressBatchEmitterEnabled),
+		attribute.Bool(
+			"chip_domain_emitters_enabled", cfg.ChipDomainEmittersEnabled),
+		attribute.Int(
+			"chip_ingress_buffer_size", int(cfg.ChipIngressBufferSize)),
+		attribute.Int(
+			"chip_ingress_max_batch_size", int(cfg.ChipIngressMaxBatchSize)),
+		attribute.String(
+			"chip_ingress_send_interval", cfg.ChipIngressSendInterval.String()),
+		attribute.String(
+			"chip_ingress_send_timeout", cfg.ChipIngressSendTimeout.String()),
+		attribute.String(
+			"chip_ingress_drain_timeout", cfg.ChipIngressDrainTimeout.String()),
+		attribute.Int(
+			"chip_ingress_max_concurrent_sends", cfg.ChipIngressMaxConcurrentSends),
+		attribute.Int(
+			"chip_ingress_max_grpc_request_size", cfg.ChipIngressMaxGRPCRequestSize),
+
+		// Auth config. Only the TTL is exposed: the headers themselves are credentials.
+		attribute.String(
+			"auth_headers_ttl", cfg.AuthHeadersTTL.String()),
 	}
 
 	return configGauge, configAttrs, nil

@@ -82,7 +82,8 @@ func (e *typedEntry[T]) bindEntryLeaf(scope walkScope, t reflect.Type, doc strin
 		usage = strings.TrimSpace(usage + " [env " + strings.Join(envs, ", ") + "]")
 	}
 
-	if f, _ := newFlag(strings.ReplaceAll(leaf.key, "_", "-"), t, reflect.Zero(commentparsing.DerefType(t)), usage); f != nil {
+	key := strings.ReplaceAll(leaf.key, "_", "-")
+	if f, _ := newFlag(key, t, reflect.Zero(commentparsing.DerefType(t)), usage, e.b.opts.ZeroIsUnset); f != nil {
 		flags := e.cmd.PersistentFlags()
 		if flags.Lookup(f.Name) != nil {
 			return nil, fmt.Errorf("%s: flag --%s is already defined on %s", leaf.key, f.Name, e.cmd.Name())
@@ -166,7 +167,8 @@ func (b *Binder) entryFlag(f *pflag.FlagSet, name string) *pflag.Flag {
 	}
 
 	leaf := b.entryTemplates[templates[i]]
-	flag, get := newFlag(name, leaf.goType, reflect.Zero(commentparsing.DerefType(leaf.goType)), templates[i].Usage)
+	defaultVal := reflect.Zero(commentparsing.DerefType(leaf.goType))
+	flag, get := newFlag(name, leaf.goType, defaultVal, templates[i].Usage, b.opts.ZeroIsUnset)
 	if err != nil {
 		flag.Value = errValue{flag.Value, err}
 		return flag
@@ -339,25 +341,25 @@ func (e *typedEntry[T]) decodeEntries(k leafKey, cc commandConfig, dst reflect.V
 	var file reflect.Value
 	if raw, ok := cc.keys.Lookup(cc.fileValues, k.fileKey); ok {
 		var err error
-		if file, err = decode.FromFile(t, raw); err != nil {
+		if file, _, err = decode.FromFile(t, raw, k.zero); err != nil {
 			return nil, err
 		}
 	}
 
-	envSets, err := e.envEntrySets(k, cc.entryEnvVars)
+	envSets, err := e.envEntrySets(k, cc)
 	if err != nil {
 		return nil, err
 	}
 
-	layers := [][]entrySet{envSets, e.flagEntrySets(k, cc.flags)}
+	layers := [][]entrySet{envSets, e.flagEntrySets(k, cc.flags, cc)}
 	if !file.IsValid() && len(layers[0]) == 0 && len(layers[1]) == 0 {
 		return nil, nil
 	}
 
 	layer := func(under reflect.Value) (reflect.Value, error) {
-		m := decode.MergeMaps(t, under)
+		m := decode.MergeMaps(t, k.zero, under)
 		if file.IsValid() {
-			m = decode.MergeMaps(t, m, file)
+			m = decode.MergeMaps(t, k.zero, m, file)
 		}
 
 		for _, sets := range layers {
@@ -367,8 +369,8 @@ func (e *typedEntry[T]) decodeEntries(k leafKey, cc commandConfig, dst reflect.V
 			}
 
 			for _, s := range unique {
-				setEntry(m, s.leaf, s.keys, 0, s.value)
 				path := entryPath(s.leaf, s.keys)
+				setEntry(m, s.leaf, s.keys, 0, s.value)
 				if s.replacesEntry() {
 					cc.sources.replaceEntry(path)
 				}
@@ -403,23 +405,24 @@ func (e *typedEntry[T]) decodeEntries(k leafKey, cc commandConfig, dst reflect.V
 	return layer, nil
 }
 
-func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entrySet, error) {
+func (e *typedEntry[T]) envEntrySets(k leafKey, cc commandConfig) ([]entrySet, error) {
 	var sets []entrySet
 	if k.flag != nil {
 		for rank, name := range e.envVars(k) {
 			if s := os.Getenv(name); s != "" {
-				val, err := parseText(k.goType, s)
+				val, err := parseText(k.goType, s, e.b.opts.ZeroIsUnset)
 				if err != nil {
 					return nil, fmt.Errorf("invalid value %q for %s: %w", s, name, err)
 				}
 
-				sets = splitEntries(k.each, nil, val, name, SourceEnv, rank)
+				sets = append(sets, splitEntries(k.each, nil, val, name, SourceEnv, rank)...)
+				// A whole map is never unset, so the first prefix's value wins as without the option.
 				break
 			}
 		}
 	}
 
-	for _, ev := range envVars {
+	for _, ev := range cc.entryEnvVars {
 		if !slices.Contains(k.entries, ev.leaf) {
 			continue
 		}
@@ -434,7 +437,7 @@ func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entryS
 			keys[i] = key
 		}
 
-		val, err := parseText(ev.leaf.goType, ev.value)
+		val, err := parseText(ev.leaf.goType, ev.value, e.b.opts.ZeroIsUnset)
 		if err != nil {
 			return nil, fmt.Errorf("invalid value %q for %s: %w", ev.value, ev.name, err)
 		}
@@ -442,7 +445,7 @@ func (e *typedEntry[T]) envEntrySets(k leafKey, envVars []entryEnvVar) ([]entryS
 		sets = append(sets, entrySets(ev.leaf, keys, val, ev.name, SourceEnv, ev.rank)...)
 	}
 
-	return sets, nil
+	return e.dropZero(k, cc, sets), nil
 }
 
 // entryEnvVar is an env var that sets a value inside a map, its keys as written.
@@ -494,7 +497,7 @@ func entryEnvVars(entries []targetEntry, fieldEnvVars map[string]string) ([]entr
 	return out, nil
 }
 
-func (e *typedEntry[T]) flagEntrySets(k leafKey, flags *pflag.FlagSet) []entrySet {
+func (e *typedEntry[T]) flagEntrySets(k leafKey, flags *pflag.FlagSet, cc commandConfig) []entrySet {
 	var sets []entrySet
 	if k.flag != nil && k.flag.Changed {
 		sets = splitEntries(k.each, nil, k.value(), "--"+k.flagName, SourceFlag, 0)
@@ -506,7 +509,27 @@ func (e *typedEntry[T]) flagEntrySets(k leafKey, flags *pflag.FlagSet) []entrySe
 		}
 	})
 
-	return sets
+	return e.dropZero(k, cc, sets)
+}
+
+// dropZero records and skips a set whose value is the zero the option ignores, before oneValueEach picks the
+// highest-precedence value, so a lower prefix's or flag's value can still win.
+func (e *typedEntry[T]) dropZero(k leafKey, cc commandConfig, sets []entrySet) []entrySet {
+	if !k.zero {
+		return sets
+	}
+
+	var out []entrySet
+	for _, s := range sets {
+		if decode.UnsetZero(s.leaf.goType, s.value) {
+			cc.sources.ignore(entryPath(s.leaf, s.keys), Source{s.kind, s.source})
+			continue
+		}
+
+		out = append(out, s)
+	}
+
+	return out
 }
 
 // Reads without allocating, so an optional section left out stays nil.
@@ -585,7 +608,7 @@ func setEntry(m reflect.Value, leaf *entryLeaf, keys []reflect.Value, depth int,
 	if depth == len(keys)-1 {
 		target.Set(val)
 	} else {
-		inner := decode.MergeMaps(target.Type(), target)
+		inner := decode.MergeMaps(target.Type(), false, target)
 		target.Set(inner)
 		setEntry(inner, leaf, keys, depth+1, val)
 	}

@@ -29,7 +29,8 @@ func (l *textListValue) Set(s string) error {
 	}
 
 	for _, elem := range elems {
-		v, err := parseText(l.list.Type().Elem(), elem)
+		// A list is one value that replaces whole, so its elements get no zero handling.
+		v, err := parseText(l.list.Type().Elem(), elem, false)
 		if err != nil {
 			return fmt.Errorf("element %q: %w", elem, err)
 		}

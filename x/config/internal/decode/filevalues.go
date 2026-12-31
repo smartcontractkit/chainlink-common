@@ -85,18 +85,29 @@ func (n *KeyNode) FileValuesType(lang Markup) reflect.Type {
 	return reflect.StructOf(fields)
 }
 
-// A list replaces rather than merges, or a later file could never shorten it.
-func (n *KeyNode) Overlay(dst, src reflect.Value, lang Markup) {
+// A list replaces rather than merges, or a later file could never shorten it. With zeroIsUnset, a later leaf whose
+// value is the zero ZeroIsUnset treats as unset leaves the value beneath, so a lower file's or a default's shows
+// through.
+func (n *KeyNode) Overlay(dst, src reflect.Value, lang Markup, zeroIsUnset bool) {
 	for _, child := range n.children {
 		s, d := src.Field(child.index), dst.Field(child.index)
 		switch {
 		case s.IsNil():
+		case child.leaf != nil && FieldZeroIsUnset(child.field, zeroIsUnset) && UnsetSlot(child.field.Type, s.Elem()):
+		case child.leaf == nil:
+			// A section the lower layers don't hold yet is allocated, so its leaves' zero checks still run; copying
+			// it wholesale would let its zeros win over the defaults beneath.
+			if d.IsNil() {
+				d.Set(reflect.New(d.Type().Elem()))
+			}
+
+			child.Overlay(d.Elem(), s.Elem(), lang, zeroIsUnset)
 		case d.IsNil():
 			d.Set(s)
-		case child.leaf == nil:
-			child.Overlay(d.Elem(), s.Elem(), lang)
 		case MergesByKey(child.leaf, lang):
-			d.Elem().Set(MergeMaps(child.leaf, d.Elem(), s.Elem()))
+			// The slots share their element type with the field, whose zeros are what the merge judges; the keys are
+			// the slots' own, already read as text.
+			d.Elem().Set(MergeMaps(d.Elem().Type(), FieldZeroIsUnset(child.field, zeroIsUnset), d.Elem(), s.Elem()))
 		default:
 			d.Set(s)
 		}
@@ -126,8 +137,10 @@ var (
 // one the markup could read itself, so two texts for one key are always caught.
 //
 // A recursive type that needs converting, such as type M map[uint32]*M, is an error: the inner M can't be converted.
-func FileValueType(t reflect.Type, lang Markup) (reflect.Type, error) {
-	return fileTyper{lang: lang, visiting: map[reflect.Type]bool{}}.valueType(t)
+// With zeroIsUnset, a text type the language can only fill through its own UnmarshalText, such as pkg/config.Duration,
+// is widened to string, so an empty text is seen before that method, which fails on "".
+func FileValueType(t reflect.Type, lang Markup, zeroIsUnset bool) (reflect.Type, error) {
+	return fileTyper{lang: lang, visiting: map[reflect.Type]bool{}}.valueType(t, zeroIsUnset)
 }
 
 type fileTyper struct {
@@ -136,10 +149,20 @@ type fileTyper struct {
 	visiting map[reflect.Type]bool
 }
 
-func (ft fileTyper) valueType(t reflect.Type) (reflect.Type, error) {
+func (ft fileTyper) valueType(t reflect.Type, zeroIsUnset bool) (reflect.Type, error) {
 	// any is the slot the markup parses into, so a table, an array or a scalar all decode.
 	if IsDiscard(t) {
 		return anyType, nil
+	}
+
+	// Only a value at a config key of its own reads an empty text as unset, and only one whose UnmarshalText fails
+	// on "" needs widening to see it first: one that reads "" decodes as the markup says, and its zero is judged
+	// then, so the markup's own decoding of any other value stands. A map's values and a list's elements merge and
+	// replace as wholes, so their empty texts stay the markup's to reject, as a flag's element's are.
+	if zeroIsUnset && ReadsText(t) {
+		if _, err := FromText(t, ""); err != nil {
+			return stringType, nil
+		}
 	}
 
 	if _, ok := ft.visiting[t]; ok {
@@ -168,7 +191,7 @@ func (ft fileTyper) valueType(t reflect.Type) (reflect.Type, error) {
 
 	ft.visiting[t] = false
 	defer delete(ft.visiting, t)
-	out, err := ft.convert(t)
+	out, err := ft.convert(t, zeroIsUnset)
 	if err != nil {
 		return nil, err
 	}
@@ -181,8 +204,14 @@ func (ft fileTyper) valueType(t reflect.Type) (reflect.Type, error) {
 	return out, nil
 }
 
-func (ft fileTyper) convert(t reflect.Type) (reflect.Type, error) {
+func (ft fileTyper) convert(t reflect.Type, zeroIsUnset bool) (reflect.Type, error) {
 	var wrap func(reflect.Type) reflect.Type
+	// A map's values, a list's elements and a pointer's element merge or replace as wholes, so none of them reads an
+	// empty text as unset.
+	if t.Kind() != reflect.Struct {
+		zeroIsUnset = false
+	}
+
 	switch t.Kind() {
 	case reflect.Map:
 		if HoldsIdentityKind(t.Key()) {
@@ -198,12 +227,12 @@ func (ft fileTyper) convert(t reflect.Type) (reflect.Type, error) {
 	case reflect.Pointer:
 		wrap = reflect.PointerTo
 	case reflect.Struct:
-		return ft.structType(t)
+		return ft.structType(t, zeroIsUnset)
 	default:
 		return t, nil
 	}
 
-	elem, err := ft.valueType(t.Elem())
+	elem, err := ft.valueType(t.Elem(), zeroIsUnset)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +250,7 @@ func (ft fileTyper) convert(t reflect.Type) (reflect.Type, error) {
 // Unexported fields, which reflect.StructOf can't make, and fields the markup ignores are never set from a file, so
 // they're left out. StructOf doesn't promote an embedded field's methods either, so a struct that embeds one can't be
 // rebuilt.
-func (ft fileTyper) structType(t reflect.Type) (reflect.Type, error) {
+func (ft fileTyper) structType(t reflect.Type, zeroIsUnset bool) (reflect.Type, error) {
 	var fields []reflect.StructField
 	changed, embeds := false, false
 	for f := range t.Fields() {
@@ -234,7 +263,8 @@ func (ft fileTyper) structType(t reflect.Type) (reflect.Type, error) {
 			continue
 		}
 
-		fieldType, err := ft.valueType(f.Type)
+		// A pointer's or a kept zero's presence is never unset, so neither is widened.
+		fieldType, err := ft.valueType(f.Type, FieldZeroIsUnset(f, zeroIsUnset))
 		if err != nil {
 			return nil, err
 		}
@@ -255,19 +285,57 @@ func (ft fileTyper) structType(t reflect.Type) (reflect.Type, error) {
 	}
 }
 
-// Turns a value decoded as FileValueType(t) back into t, parsing the map keys that were read as strings.
-func FromFile(t reflect.Type, v reflect.Value) (reflect.Value, error) {
+// FromFile turns a value decoded as FileValueType(t) back into t, parsing the map keys that were read as strings.
+// zeroIsUnset must already be false for a pointer field, whose presence is never unset. It reports whether v is the
+// zero ZeroIsUnset leaves unset: a caller merging by key keeps the value beneath, and a struct's unset field keeps the
+// zero it was made with.
+func FromFile(t reflect.Type, v reflect.Value, zeroIsUnset bool) (reflect.Value, bool, error) {
 	if IsDiscard(t) {
-		return reflect.Zero(t), nil
+		return reflect.Zero(t), false, nil
 	}
 
-	if v.Type() == t {
-		return v, nil
+	// A map's, a struct's and a pointer's zeros are judged below, even when the value already has the type, as a
+	// converted map's does when it merges over another file's — except a text scalar's, which is one value even
+	// when a map or a struct backs it: its entries are not config keys, so it is judged whole.
+	if v.Type() == t && (ReadsText(t) || !zeroIsUnset || t.Kind() != reflect.Map && t.Kind() != reflect.Struct &&
+		t.Kind() != reflect.Pointer) {
+		return v, zeroIsUnset && UnsetZero(t, v), nil
+	}
+
+	// The string slot a text type was widened to; a string kind that didn't was returned by the check above.
+	if v.Kind() == reflect.String {
+		if v.String() == "" {
+			return reflect.Zero(t), true, nil
+		}
+
+		val, err := FromText(t, v.String())
+		if err != nil {
+			return reflect.Value{}, false, err
+		}
+
+		return val, zeroIsUnset && UnsetZero(t, val), nil
 	}
 
 	switch t.Kind() {
 	case reflect.Map:
 		out := reflect.MakeMapWithSize(t, v.Len())
+		// The keys are already parsed, so only the values' zeros are judged.
+		if v.Type() == t {
+			for key, val := range v.Seq2() {
+				elem, unset, err := FromFile(t.Elem(), val, zeroIsUnset)
+				if err != nil {
+					return reflect.Value{}, false, err
+				}
+
+				// An unset value leaves the key out, so the map it merges over keeps its own.
+				if !unset {
+					out.SetMapIndex(key, elem)
+				}
+			}
+
+			return out, false, nil
+		}
+
 		seen := map[any]string{}
 		// Sorted, so a collision is reported the same way every run.
 		rawKeys := v.MapKeys()
@@ -275,18 +343,21 @@ func FromFile(t reflect.Type, v reflect.Value) (reflect.Value, error) {
 		for _, rawKey := range rawKeys {
 			key, err := MapKey(t.Key(), rawKey.String(), seen)
 			if err != nil {
-				return reflect.Value{}, err
+				return reflect.Value{}, false, err
 			}
 
-			elem, err := FromFile(t.Elem(), v.MapIndex(rawKey))
+			elem, unset, err := FromFile(t.Elem(), v.MapIndex(rawKey), zeroIsUnset)
 			if err != nil {
-				return reflect.Value{}, err
+				return reflect.Value{}, false, err
 			}
 
-			out.SetMapIndex(key, elem)
+			// An unset value leaves the key out, so the map it merges over keeps its own.
+			if !unset {
+				out.SetMapIndex(key, elem)
+			}
 		}
 
-		return out, nil
+		return out, false, nil
 	case reflect.Slice, reflect.Array:
 		out := reflect.New(t).Elem()
 		if t.Kind() == reflect.Slice {
@@ -294,45 +365,68 @@ func FromFile(t reflect.Type, v reflect.Value) (reflect.Value, error) {
 		}
 
 		for i := range v.Len() {
-			elem, err := FromFile(t.Elem(), v.Index(i))
+			// A list replaces whole, so its elements get no zero handling.
+			elem, _, err := FromFile(t.Elem(), v.Index(i), false)
 			if err != nil {
-				return reflect.Value{}, err
+				return reflect.Value{}, false, err
 			}
 
 			out.Index(i).Set(elem)
 		}
 
-		return out, nil
+		return out, false, nil
 	case reflect.Struct:
+		// A text scalar, even one that is a struct such as pkg/config.Duration, is judged whole: its zero may hold
+		// state no field loop can see or write.
+		if zeroIsUnset && UnsetZero(t, v) {
+			return reflect.Zero(t), true, nil
+		}
+
 		out := reflect.New(t).Elem()
+		if v.Type() == t {
+			out.Set(v)
+		}
+
 		for i := range t.NumField() {
+			// Reflection can't write an unexported field, and a config file can't set one, so the copy keeps it.
+			if !t.Field(i).IsExported() {
+				continue
+			}
+
 			src := v.FieldByName(t.Field(i).Name)
 			if !src.IsValid() {
 				continue
 			}
 
-			field, err := FromFile(t.Field(i).Type, src)
+			field, unset, err := FromFile(t.Field(i).Type, src, FieldZeroIsUnset(t.Field(i), zeroIsUnset))
 			if err != nil {
-				return reflect.Value{}, err
+				return reflect.Value{}, false, err
 			}
 
-			out.Field(i).Set(field)
+			// An unset field leaves the zero the copy holds, or the zero it was made with.
+			if !unset {
+				out.Field(i).Set(field)
+			}
 		}
 
-		return out, nil
-	default: // reflect.Pointer, the only other kind FileValueType changes
+		return out, false, nil
+	case reflect.Pointer:
 		if v.IsNil() {
-			return reflect.Zero(t), nil
+			return reflect.Zero(t), false, nil
 		}
 
-		elem, err := FromFile(t.Elem(), v.Elem())
+		// A pointer replaces whole, so its contents get no zero handling: a key it loses to the option could never
+		// be recovered from beneath.
+		elem, _, err := FromFile(t.Elem(), v.Elem(), false)
 		if err != nil {
-			return reflect.Value{}, err
+			return reflect.Value{}, false, err
 		}
 
 		out := reflect.New(t.Elem())
 		out.Elem().Set(elem)
-		return out, nil
+		return out, false, nil
+	default:
+		return reflect.Value{}, false, fmt.Errorf("cannot read %s from %s", t, v.Type())
 	}
 }
 
@@ -384,15 +478,79 @@ func MergesByKey(t reflect.Type, lang Markup) bool {
 	return t.Kind() == reflect.Map && !lang.IsLeaf(t) && !ReadsText(t)
 }
 
-func MergeMaps(t reflect.Type, srcs ...reflect.Value) reflect.Value {
+// MergeMaps merges srcs in order, later keys winning. The first source is the value beneath, so its entries are its
+// own, zeros and all: zeroIsUnset applies only to the later sources, where a scalar zero is unset, so the value under
+// its key shows through, and a later entry's struct merges field by field the same way.
+func MergeMaps(t reflect.Type, zeroIsUnset bool, srcs ...reflect.Value) reflect.Value {
 	out := reflect.MakeMap(t)
-	for _, m := range srcs {
+	for i, m := range srcs {
+		check := zeroIsUnset && i > 0
 		for key, val := range m.Seq2() {
+			old := out.MapIndex(key)
+			if check {
+				if !old.IsValid() && UnsetZero(t.Elem(), val) {
+					continue
+				}
+
+				if old.IsValid() {
+					merged, keep := overZero(t.Elem(), old, val)
+					if !keep {
+						continue
+					}
+
+					val = merged
+				}
+			}
+
 			out.SetMapIndex(key, val)
 		}
 	}
 
 	return out
+}
+
+// overZero merges val over old for one map entry of elem type, val's zeros keeping old's. keep is false when val is
+// itself the zero that ZeroIsUnset leaves to old.
+func overZero(elem reflect.Type, old, val reflect.Value) (merged reflect.Value, keep bool) {
+	if UnsetZero(elem, val) {
+		return old, false
+	}
+
+	// A text scalar, even one a map or a struct backs, is one value: its entries and fields aren't config keys, so
+	// val replaces old whole rather than key by key.
+	if UnsetAsText(elem) {
+		return val, true
+	}
+
+	if elem.Kind() == reflect.Map {
+		return MergeMaps(elem, true, old, val), true
+	}
+
+	if elem.Kind() == reflect.Struct {
+		out := reflect.New(elem).Elem()
+		out.Set(val)
+		for i := range elem.NumField() {
+			// Reflection can't write an unexported field, and a config file can't set one, so it keeps val's.
+			if !elem.Field(i).IsExported() {
+				continue
+			}
+
+			fType := elem.Field(i).Type
+			switch {
+			case FieldZeroIsUnset(elem.Field(i), true) && UnsetZero(fType, out.Field(i)):
+				out.Field(i).Set(old.Field(i))
+			case fType.Kind() == reflect.Map:
+				out.Field(i).Set(MergeMaps(fType, true, old.Field(i), out.Field(i)))
+			case fType.Kind() == reflect.Struct:
+				merged, _ := overZero(fType, old.Field(i), out.Field(i))
+				out.Field(i).Set(merged)
+			}
+		}
+
+		return out, true
+	}
+
+	return val, true
 }
 
 // Call only to write, so sections are allocated only when something in them is set.

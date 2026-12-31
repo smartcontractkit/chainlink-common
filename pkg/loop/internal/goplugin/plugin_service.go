@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-plugin"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -18,6 +21,14 @@ import (
 )
 
 const KeepAliveTickDuration = 5 * time.Second // TODO from config
+
+// relaunchCounter counts the launches of a plugin after its first good launch. Each one means
+// that the plugin process died, stopped answering, or could not be launched again.
+// It is made on the global meter provider, which the host sets at start.
+var relaunchCounter = sync.OnceValues(func() (metric.Int64Counter, error) {
+	return otel.Meter("loop/plugin_service").Int64Counter("loop_plugin_relaunches_total",
+		metric.WithDescription("Launches of a LOOP plugin after its first good launch"))
+})
 
 type grpcPlugin interface {
 	plugin.Plugin
@@ -48,6 +59,9 @@ type PluginService[P grpcPlugin, S services.Service] struct {
 	serviceCh      chan struct{} // closed when service is available
 	Service        S
 	HealthReporter services.HealthReporter // may be the same as Service
+
+	// relaunches replaces [relaunchCounter] when it is set. Tests only (via TestHook).
+	relaunches metric.Int64Counter
 
 	testInterrupt chan func(*PluginService[P, S]) // tests only (via TestHook) to enable access to internals without racing
 }
@@ -94,6 +108,7 @@ func (s *PluginService[P, S]) keepAlive() {
 			}
 			s.lggr.Errorw("Relaunching unhealthy plugin", "err", err)
 		}
+		s.countRelaunch()
 		if err := s.tryLaunch(cp); err != nil {
 			s.lggr.Errorw("Failed to launch plugin", "err", err)
 		}
@@ -113,6 +128,28 @@ func (s *PluginService[P, S]) keepAlive() {
 			fn(s)
 		}
 	}
+}
+
+// countRelaunch adds one to the relaunch counter, unless the plugin was never launched.
+// A plugin that cannot be launched at all is a failed start, and it is not counted here.
+func (s *PluginService[P, S]) countRelaunch() {
+	select {
+	case <-s.serviceCh:
+	default:
+		return // the first launch
+	}
+	counter := s.relaunches
+	if counter == nil {
+		var err error
+		if counter, err = relaunchCounter(); err != nil {
+			s.lggr.Errorw("Failed to create the relaunch counter", "err", err)
+			return
+		}
+	}
+	counter.Add(context.Background(), 1, metric.WithAttributes(
+		attribute.String("plugin", s.pluginName),
+		attribute.String("service", s.Name()),
+	))
 }
 
 func (s *PluginService[P, S]) tryLaunch(old plugin.ClientProtocol) (err error) {
@@ -282,6 +319,16 @@ func (ch TestPluginService[P, S]) Kill() {
 	ch <- func(s *PluginService[P, S]) {
 		defer close(done)
 		_ = s.closeClient()
+	}
+	<-done
+}
+
+// CountRelaunchesWith makes the service count its relaunches with counter.
+func (ch TestPluginService[P, S]) CountRelaunchesWith(counter metric.Int64Counter) {
+	done := make(chan struct{})
+	ch <- func(s *PluginService[P, S]) {
+		defer close(done)
+		s.relaunches = counter
 	}
 	<-done
 }

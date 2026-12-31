@@ -572,6 +572,9 @@ func forwardTriggerResponsesToChannel(
 			}
 
 			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				resp := capabilities.TriggerResponse{
 					Err: err,
 				}

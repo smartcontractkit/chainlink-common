@@ -11,7 +11,6 @@ import (
 	"go.opentelemetry.io/otel"
 	otelattribute "go.opentelemetry.io/otel/attribute"
 	otellog "go.opentelemetry.io/otel/log"
-	otellogglobal "go.opentelemetry.io/otel/log/global"
 	otellognoop "go.opentelemetry.io/otel/log/noop"
 	otelmetric "go.opentelemetry.io/otel/metric"
 	otelmetricnoop "go.opentelemetry.io/otel/metric/noop"
@@ -69,7 +68,7 @@ func TestClient_SetGlobalOtelProviders(t *testing.T) {
 
 	// Restore global providers after test
 	defer restoreProviders(t, providers{
-		otellogglobal.GetLoggerProvider(),
+		otel.GetLoggerProvider(),
 		otel.GetTracerProvider(),
 		otel.GetTextMapPropagator(),
 		otel.GetMeterProvider(),
@@ -88,7 +87,7 @@ func TestClient_SetGlobalOtelProviders(t *testing.T) {
 	// Set global otel tracer, meter, logger providers from global beholder otel client
 	beholder.SetGlobalOtelProviders()
 
-	assert.Equal(t, client.LoggerProvider, otellogglobal.GetLoggerProvider())
+	assert.Equal(t, client.LoggerProvider, otel.GetLoggerProvider())
 	assert.Equal(t, client.TracerProvider, otel.GetTracerProvider())
 	assert.Equal(t, client.MeterProvider, otel.GetMeterProvider())
 }
@@ -147,12 +146,12 @@ func (e *fakeEmitter) Close() error {
 }
 
 func restoreProviders(t *testing.T, p providers) {
-	otellogglobal.SetLoggerProvider(p.loggerProvider)
+	otel.SetLoggerProvider(p.loggerProvider)
 	otel.SetTracerProvider(p.tracerProvider)
 	otel.SetTextMapPropagator(p.textMapPropagator)
 	otel.SetMeterProvider(p.meterProvider)
 
-	assert.Equal(t, p.loggerProvider, otellogglobal.GetLoggerProvider())
+	assert.Equal(t, p.loggerProvider, otel.GetLoggerProvider())
 	assert.Equal(t, p.tracerProvider, otel.GetTracerProvider())
 	assert.Equal(t, p.textMapPropagator, otel.GetTextMapPropagator())
 	assert.Equal(t, p.meterProvider, otel.GetMeterProvider())

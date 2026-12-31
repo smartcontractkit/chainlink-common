@@ -42,13 +42,30 @@ func ConvertPublicKeyFromProto(b []byte) (solana.PublicKey, error) {
 	return solana.PublicKey(b), nil
 }
 
+// maxErrValueBytes caps how many bytes of a wrong-length value are base58-
+// encoded into a validation error. base58 encoding runs in time superlinear in
+// its input length, so encoding an arbitrarily large malformed input would cost
+// work out of all proportion to a simple length check. 128 bytes exceeds every
+// valid Solana fixed-length value (at most 64), so genuine near-length
+// mismatches are still shown in full.
+const maxErrValueBytes = 128
+
+// base58Value renders b for an error message, base58-encoding at most
+// maxErrValueBytes and noting how many bytes were elided when it is longer.
+func base58Value(b []byte) string {
+	if len(b) <= maxErrValueBytes {
+		return base58.Encode(b)
+	}
+	return fmt.Sprintf("%s...(%d more bytes)", base58.Encode(b[:maxErrValueBytes]), len(b)-maxErrValueBytes)
+}
+
 func ValidatePublicKeyBytes(b []byte) error {
 	if b == nil {
 		return errors.New("address can't be nil")
 	}
 	if len(b) != solana.PublicKeyLength {
 		return fmt.Errorf("invalid public key: got %d bytes, expected %d, value=%s",
-			len(b), solana.PublicKeyLength, base58.Encode(b))
+			len(b), solana.PublicKeyLength, base58Value(b))
 	}
 	return nil
 }
@@ -93,7 +110,7 @@ func ValidateSignatureBytes(b []byte) error {
 	}
 	if len(b) != solana.SignatureLength {
 		return fmt.Errorf("invalid signature: got %d bytes, expected %d, value=%s",
-			len(b), solana.SignatureLength, base58.Encode(b))
+			len(b), solana.SignatureLength, base58Value(b))
 	}
 	return nil
 }
@@ -105,7 +122,7 @@ func ConvertHashFromProto(b []byte) (solana.Hash, error) {
 
 	if len(b) != solana.HashLength {
 		return solana.Hash{}, fmt.Errorf("invalid hash: got %d bytes, expected %d, value=%s",
-			len(b), solana.HashLength, base58.Encode(b))
+			len(b), solana.HashLength, base58Value(b))
 	}
 	return solana.Hash(solana.PublicKey(b)), nil
 }
